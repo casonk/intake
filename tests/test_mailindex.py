@@ -55,7 +55,7 @@ def test_queue_of_uses_first_matching_label_and_inbox_wins():
     assert mi.queue_of(["intake/promos", "intake/processed"], False) == "promos"
     assert mi.queue_of(["GitHub/Codecov"], False) == "ci"
     assert mi.queue_of(["\\Sent"], False) == "sent"
-    assert mi.queue_of(["Career/Job alerts"], False) == "archive"
+    assert mi.queue_of(["Travel/Fare alerts"], False) == "archive"
     assert mi.queue_of(["intake/promos"], True) == "needs", "anything still in the Inbox needs you"
 
 
@@ -109,7 +109,7 @@ def test_queues_partition_messages_and_counts_match(conn):
     _put(conn, "5", labels=["GitHub/CI"])
     _put(conn, "6", labels=["intake/processed"])
     _put(conn, "7", labels=["\\Sent"])
-    _put(conn, "8", labels=["Career/Alerts"])
+    _put(conn, "8", labels=["Travel/Alerts"])
     _put(conn, "9", labels=["intake/promos", "intake/processed"])
     ids = lambda q: sorted(r["gm_msgid"] for r in mi.list_messages(conn, queue=q))  # noqa: E731
     assert ids("needs") == ["1"] and ids("reviewed") == ["2"]
