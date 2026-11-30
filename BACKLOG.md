@@ -10,6 +10,11 @@ Mark items `[x]` when complete and move them to Done.
 
 ## Pending
 
+- [ ] [bug-sweep:2026-11-29] **Medium — reconcile partial IMAP label moves instead of claiming no change.**
+  Filing first adds the destination label and then separately removes Inbox/old labels
+  (`intake/mail_actions.py:118-145`); if the second STORE fails, Gmail has changed while the local index remains stale and
+  the UI says “Nothing was changed” (`intake/review_web.py:405-415`). Use one atomic provider operation where possible,
+  otherwise compensate or resync/report the partial result, with a regression test where add succeeds and remove fails.
 - [x] [manual:2026-11-03] Verify the sender of a reply with DKIM/SPF (`Authentication-Results`), not only the `From` header, before acting on it. (done: `sender_is_authenticated`, intake#30)
 - [ ] [manual:2026-10-15] **Ask GitHub Support to purge pre-rewrite commits** — this
   repository's published history was rewritten (most recently on 2026-10-15,
