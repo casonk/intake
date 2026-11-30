@@ -52,7 +52,7 @@ def index(tmp_path):
                          "labels": labels, "unread": unread})  # fmt: skip
 
     put("1001", 11, ["\\Inbox"], unread=True)
-    put("1002", 12, ["intake/promos", "Career/Alerts"])
+    put("1002", 12, ["intake/promos", "Travel/Alerts"])
     put("1003", 13, ["intake/notices"])
     conn.commit()
     conn.close()
@@ -83,7 +83,7 @@ def test_return_to_inbox_adds_inbox_and_drops_only_queue_labels(index):
         ("store", "12", "-X-GM-LABELS", '("intake/promos")'),
     ]
     labels, row = labels_of(index, "1002")
-    assert "Career/Alerts" in labels, "labels outside the queue set are never touched"
+    assert "Travel/Alerts" in labels, "labels outside the queue set are never touched"
     assert "\\Inbox" in labels and "intake/promos" not in labels and row["in_inbox"] == 1
 
 
@@ -106,7 +106,7 @@ def test_file_under_moves_between_queues_without_stacking_labels(index):
 
 
 @pytest.mark.parametrize(
-    "queue", ["", "ci", "archive", "needs", 'promos"); evil', "../x", "INBOX", "Career/Alerts"]
+    "queue", ["", "ci", "archive", "needs", 'promos"); evil', "../x", "INBOX", "Travel/Alerts"]
 )
 def test_only_whitelisted_queues_are_file_targets(index, queue):
     fake = FakeImap({11: "1001"})
