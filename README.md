@@ -129,6 +129,9 @@ Progressive renewal, payment-reminder, and policy-document notices are also
 stored as non-spend financial documents; quoted premiums and installments are
 amounts due, not completed payments.
 FanDuel account-dormancy warnings are retained as non-spend account notices.
+Japanese order confirmations are discovered by their subject; they are stored
+as JPY receipts only when the message includes payment evidence and a
+labeled payment/total amount. Shipping and account notices remain untouched.
 
 PDF attachments are saved even when the message body is a scheduled-payment
 notice. Account agreements and privacy/consent documents route to

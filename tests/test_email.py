@@ -374,6 +374,75 @@ def test_progressive_policy_notices_are_non_spend_documents(subject):
     )
 
 
+@pytest.mark.parametrize(
+    ("subject", "sender", "body", "merchant", "total"),
+    [
+        (
+            "Fw: ご注文受付（注文番号：8017）／BOSCHモバイルオーダー",
+            "koc2ply@bosch.com",
+            "◆お支払方法：クレジットカード決済\n◆お支払金額：560円（税込）",
+            "bosch",
+            560,
+        ),
+        (
+            "ご注文ありがとうございます",
+            "ago-golf@arigaen.co.jp",
+            "[受信支払名] クレジットカード（SBPS）\n合計 : 71,527",
+            "arigaen golf",
+            71527,
+        ),
+        (
+            "【FUSO SKI SNOWBOARD】ご注文確認メール",
+            "fusosports@shop.rakuten.co.jp",
+            "[支払方法] クレジットカード 一括払い\nお支払い金額(税込) 57,200(円)",
+            "fusosports",
+            57200,
+        ),
+        (
+            "【楽天市場】注文内容ご確認（自動配信メール）",
+            "楽天市場 <order@rakuten.co.jp>",
+            "[支払い方法] クレジットカード 一括払い\n支払い金額 57,200(円)\n"
+            "直接ショップ「FUSO ski snowboard 楽天市場店」までお問い合わせください。",
+            "FUSO ski snowboard",
+            57200,
+        ),
+    ],
+)
+def test_japanese_order_emails_require_card_payment_and_labeled_total(
+    subject, sender, body, merchant, total
+):
+    from intake.email_finance import _extract_japanese_order_email
+
+    parsed = _extract_japanese_order_email(subject, sender, body)
+
+    assert parsed is not None
+    assert parsed["merchant"] == merchant
+    assert parsed["total"] == total
+    assert parsed["currency"] == "JPY"
+    assert parsed["processed_by"] == "email-japanese-order"
+
+
+def test_japanese_shipping_notice_is_not_a_receipt():
+    from intake.email_finance import _extract_japanese_order_email
+
+    assert (
+        _extract_japanese_order_email(
+            "本日発送いたしました",
+            "shop@example.jp",
+            "クレジットカード決済のご注文を発送しました。合計：57,200円",
+        )
+        is None
+    )
+    assert (
+        _extract_japanese_order_email(
+            "ご注文内容確認",
+            "shop@example.jp",
+            "お支払い方法：銀行振込\n合計金額：57,200円",
+        )
+        is None
+    )
+
+
 def test_fanduel_dormancy_requires_matching_sender_and_subject():
     from intake.email import _extract_structured_finance_email
 
@@ -945,6 +1014,38 @@ def test_configured_receipt_sender_hints_include_paypal_default():
         "customerservice@e.progressive.com",
         "email@t.sb.fanduel.com",
     ]
+
+
+def test_search_receipt_uids_uses_utf8_mode_for_unicode_subjects():
+    from types import ModuleType
+
+    from intake.email import _search_receipt_uids
+
+    calls = []
+
+    class _Connection:
+        utf8_enabled = True
+
+        def uid(self, command, *args):
+            calls.append((command, *args))
+            return ("OK", [b"42"])
+
+    common = ModuleType("common")
+    common.build_search_terms = lambda **_kwargs: ["SUBJECT", "ご注文"]
+    common.parse_int_uid_list = lambda _data: [42]
+    config = SimpleNamespace(imap=SimpleNamespace(search_charset=None))
+    with patch.dict("sys.modules", {"common": common}):
+        found = _search_receipt_uids(
+            _Connection(),
+            config,
+            ["ご注文"],
+            sender_hints=[],
+            since_days=30,
+            limit=50,
+        )
+
+    assert found == [42]
+    assert calls == [("search", None, "SUBJECT", "ご注文")]
 
 
 @pytest.mark.parametrize(
@@ -1828,7 +1929,7 @@ def test_fetch_receipts_classifies_an_unmatched_candidate_only_once(db, tmp_path
         "SELECT status FROM email_receipts WHERE uid = ? AND mailbox = ?",
         (42001, "INBOX"),
     ).fetchone()
-    assert row["status"] == "unmatched"
+    assert row["status"] == "unmatched-rechecked"
 
     # An outage is not a verdict: the next poll must classify again.
     db.execute("DELETE FROM email_receipts")
@@ -1845,6 +1946,82 @@ def test_fetch_receipts_classifies_an_unmatched_candidate_only_once(db, tmp_path
         fetch_receipts(settings, db, dry_run=False, verbose=False)
     assert unavailable.call_count == 2
     assert not is_email_processed(db, uid=42001, mailbox="INBOX")
+
+
+def test_fetch_receipts_retries_legacy_unmatched_message(db, tmp_path):
+    subject = "ご注文ありがとうございます"
+    sender = "ago-golf@arigaen.co.jp"
+    body = "[受信支払名] クレジットカード（SBPS）\n合計 : 71,527"
+    message = EmailMessage()
+    message["Message-ID"] = "<old-order@example.jp>"
+    message["Subject"] = subject
+    message["From"] = sender
+    message["Date"] = "Mon, 30 Nov 2026 10:00:00 +0900"
+    message.set_content(body)
+    payload = message.as_bytes()
+    record_email_receipt(
+        db,
+        uid=42002,
+        mailbox="INBOX",
+        message_id="<old-order@example.jp>",
+        subject=subject,
+        sender=sender,
+        received_at="Mon, 30 Nov 2026 10:00:00 +0900",
+        attachment_count=0,
+        status="unmatched",
+    )
+
+    class _Connection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def select(self, mailbox, readonly=False):
+            return ("OK", [b"1"])
+
+        def uid(self, command, uid, *args):
+            if command == "fetch":
+                return ("OK", [b"payload"])
+            return ("OK", [b""])
+
+        def expunge(self):
+            return ("OK", [b"0"])
+
+    sr = SimpleNamespace(
+        load_config=lambda _path: SimpleNamespace(
+            imap=SimpleNamespace(mailboxes=["INBOX"], search_charset=None)
+        ),
+        validate_imap=lambda _config: None,
+        open_imap_connection=lambda _config: _Connection(),
+        extract_fetch_payload=lambda _msg_data: payload,
+        decode_mime_header=lambda value: str(value or ""),
+        extract_message_bodies=lambda _msg: (body, ""),
+        extract_attachments=lambda _payload: [],
+        mark_message_read=lambda *_: None,
+        move_message=lambda *_: None,
+    )
+    settings = {
+        "receipt_dir": str(tmp_path / "receipts"),
+        "email": {"shock_relay_config": "/tmp/config.local.yaml"},
+    }
+
+    with (
+        patch("intake.email._load_shock_relay", return_value=sr),
+        patch("intake.email._search_receipt_uids", return_value=[42002]),
+        patch("intake.email._process_reply_messages"),
+        patch("intake.email._upsert_html_receipt") as inline,
+    ):
+        result = fetch_receipts(settings, db, dry_run=False, verbose=False)
+
+    assert result.html_processed == 1
+    assert inline.call_args.kwargs["structured_email"]["processed_by"] == "email-japanese-order"
+    row = db.execute(
+        "SELECT status FROM email_receipts WHERE uid = ? AND mailbox = ?",
+        (42002, "INBOX"),
+    ).fetchone()
+    assert row["status"] == "processed"
 
 
 def test_github_ci_run_subjects_are_recognised():
@@ -2512,6 +2689,9 @@ def test_fetch_finance_discovery_plain_text_and_notice_attachments(
     assert moved == [(42, "intake/processed")]
     assert "thank you for your payment" in search.call_args.args[2]
     assert "statement" in search.call_args.args[2]
+    assert "ご注文" in search.call_args.args[2]
+    assert "注文内容" in search.call_args.args[2]
+    assert "注文受付" in search.call_args.args[2]
     assert "no-reply@revolut.com" in search.call_args.kwargs["sender_hints"]
 
 

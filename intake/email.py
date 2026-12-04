@@ -84,8 +84,9 @@ _INTAKE_RECEIPT_DIR_HEADER = email_reply._INTAKE_RECEIPT_DIR_HEADER
 _PORTFOLIO_SERVICE_HEADER = email_reply._PORTFOLIO_SERVICE_HEADER
 _CREW_CHIEF_INTENT_HEADER = email_reply._CREW_CHIEF_INTENT_HEADER
 _INTAKE_SERVICE_VALUE = email_reply._INTAKE_SERVICE_VALUE
-# Recorded for candidates with no receipt content: skipped later, never filed.
+# Legacy no-match records are rechecked once after parser rules change.
 UNMATCHED_STATUS = "unmatched"
+UNMATCHED_RECHECKED_STATUS = "unmatched-rechecked"
 _INTAKE_GENERATED_INTENTS = email_reply._INTAKE_GENERATED_INTENTS
 
 
@@ -195,6 +196,9 @@ def fetch_receipts(
                 "e-ticket",
                 "booking confirmation",
                 "itinerary",
+                "ご注文",
+                "注文内容",
+                "注文受付",
             ]
         )
     )
@@ -208,6 +212,7 @@ def fetch_receipts(
     try:
         with sr.open_imap_connection(config) as conn:
             # Select with write access to allow mark-read + move
+            _enable_utf8_search(conn)
             status, _ = conn.select(mailbox, readonly=dry_run)
             if status != "OK":
                 raise RuntimeError(f"Cannot select mailbox {mailbox!r}")
@@ -308,7 +313,13 @@ def fetch_receipts(
                         tracking = _email_message_tracking_state(
                             db_conn, uid=uid, mailbox=mailbox, message_id=message_id
                         )
-                        if tracking["status"] == UNMATCHED_STATUS or str(
+                        if tracking["status"] == UNMATCHED_STATUS:
+                            if verbose:
+                                print(
+                                    "    retrying previously unmatched message with current "
+                                    f"receipt rules: {subject!r}"
+                                )
+                        elif tracking["status"] == UNMATCHED_RECHECKED_STATUS or str(
                             tracking["status"]
                         ).startswith("triage-"):
                             # Checked before and not a receipt: leave it in the
@@ -331,20 +342,21 @@ def fetch_receipts(
                                 )
                             result.skipped += 1
                             continue
-                        if not dry_run:
-                            filed = _file_message_to_processed_label(
-                                sr,
-                                conn,
-                                uid,
-                                source_mailbox=mailbox,
-                                processed_label=processed_label,
-                            )
-                            to_expunge = to_expunge or filed
-                        if verbose:
-                            suffix = f"; filed to {processed_label!r}" if not dry_run else ""
-                            print(f"    skip (already processed{suffix}): {subject!r}")
-                        result.skipped += 1
-                        continue
+                        else:
+                            if not dry_run:
+                                filed = _file_message_to_processed_label(
+                                    sr,
+                                    conn,
+                                    uid,
+                                    source_mailbox=mailbox,
+                                    processed_label=processed_label,
+                                )
+                                to_expunge = to_expunge or filed
+                            if verbose:
+                                suffix = f"; filed to {processed_label!r}" if not dry_run else ""
+                                print(f"    skip (already processed{suffix}): {subject!r}")
+                            result.skipped += 1
+                            continue
 
                     if _is_intake_reply_message(msg, settings):
                         if verbose:
@@ -474,7 +486,7 @@ def fetch_receipts(
                                 sender=sender,
                                 received_at=date_str,
                                 attachment_count=0,
-                                status=UNMATCHED_STATUS,
+                                status=UNMATCHED_RECHECKED_STATUS,
                             )
                             to_expunge = to_expunge or _file_unmatched_notice(
                                 sr,
@@ -767,24 +779,50 @@ def _search_receipt_uids(
     from common import build_search_terms, parse_int_uid_list  # noqa: PLC0415
 
     seen: set[int] = set()
+
+    def search(terms):
+        charset = config.imap.search_charset
+        if any(isinstance(term, str) and not term.isascii() for term in terms):
+            if not getattr(conn, "utf8_enabled", False):
+                raise RuntimeError("IMAP server must support UTF8=ACCEPT for Japanese order search")
+            return conn.uid("search", None, *terms)
+        if getattr(conn, "utf8_enabled", False):
+            charset = None
+        return conn.uid("search", charset, *terms)
+
     for keyword in subjects:
         terms = build_search_terms(subject_contains=keyword, since_days=since_days)
-        charset = config.imap.search_charset
-        status, data = conn.uid("search", charset, *terms)
+        status, data = search(terms)
         if status != "OK":
             continue
         for uid in parse_int_uid_list(data):
             seen.add(uid)
     for sender_hint in sender_hints:
         terms = build_search_terms(from_contains=sender_hint, since_days=since_days)
-        charset = config.imap.search_charset
-        status, data = conn.uid("search", charset, *terms)
+        status, data = search(terms)
         if status != "OK":
             continue
         for uid in parse_int_uid_list(data):
             seen.add(uid)
     # Return most-recent first, capped at limit
     return sorted(seen, reverse=True)[:limit]
+
+
+def _enable_utf8_search(conn) -> None:
+    """Enable UTF8=ACCEPT before mailbox selection when the server supports it."""
+    capabilities = {
+        (
+            capability.decode("ascii").upper()
+            if isinstance(capability, bytes)
+            else str(capability).upper()
+        )
+        for capability in getattr(conn, "capabilities", ())
+    }
+    if "UTF8=ACCEPT" not in capabilities or getattr(conn, "utf8_enabled", False):
+        return
+    status, _ = conn.enable("UTF8=ACCEPT")
+    if status != "OK":
+        raise RuntimeError("IMAP server advertised UTF8=ACCEPT but refused to enable it")
 
 
 def _configured_receipt_sender_hints(email_cfg: dict) -> list[str]:

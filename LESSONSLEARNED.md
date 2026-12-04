@@ -13,6 +13,7 @@ Unlike `CHATHISTORY.md`, this file should keep only reusable lessons that should
 ## Lessons
 
 - Audit email discovery separately from extraction: a finance-related attachment can be missed before its MIME parts are inspected if the subject/sender filters never select the message. Compare recent INBOX and All Mail read-only, and distinguish real attached documents from online statement links and signature images.
+- For non-ASCII IMAP subject searches, enable `UTF8=ACCEPT` before selecting the mailbox and omit `CHARSET` in `UID SEARCH`; a stale `unmatched` record should get one parser recheck after rules expand, then remain terminal if it still does not match.
 - Fetch candidates with `BODY.PEEK[]` and select read-only for dry runs; `RFC822` fetches can mark skipped messages read before intake has saved anything. Inspect PDFs before ignoring a scheduled-notice body, and accept plain-text bodies as well as HTML.
 - Account agreements, privacy policies, and electronic-signature consent PDFs must route as non-spend financial documents before receipt extraction; fee schedules and example amounts in legal terms are not purchases. Prefer an attached PDF over parsing the same generic receipt body again.
 - Statement-availability subjects from supported financial providers must take precedence over payment extraction; a minimum-payment amount in a statement notice is not evidence of a posted payment.
