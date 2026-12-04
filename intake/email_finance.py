@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from contextlib import suppress
 from datetime import date, datetime
 from email.utils import parseaddr
@@ -60,6 +61,19 @@ _PAYMENT_AMOUNT_RE = re.compile(
 _PAYMENT_OF_RE = re.compile(r"\bpayment\s+of\s+\$?\s*(\d+(?:\.\d{2})?)\b", re.IGNORECASE)
 
 _PAYMENT_INLINE_AMOUNT_RE = re.compile(r"\bamount\s*:\s*\$?\s*(\d+(?:\.\d{2})?)\b", re.IGNORECASE)
+
+_JAPANESE_ORDER_SUBJECT_RE = re.compile(r"(?:ご注文|注文内容|注文受付)")
+_JAPANESE_ORDER_PAYMENT_RE = re.compile(
+    r"(?:クレジットカード|カード決済|お?支払(?:い)?済|決済完了)"
+)
+_JAPANESE_ORDER_TOTAL_PATTERNS = (
+    re.compile(
+        r"^\s*.*?(?:お支払(?:い)?金額|支払(?:い)?金額)\s*"
+        r"(?:\([^)]*\))?\s*[:：]?\s*[¥￥]?\s*([\d,]+)\s*(?:円)?"
+    ),
+    re.compile(r"^\s*.*?合計金額\s*(?:\([^)]*\))?\s*[:：]?\s*[¥￥]?\s*([\d,]+)\s*(?:円)?"),
+    re.compile(r"^\s*.*?合計\s*[:：]\s*[¥￥]?\s*([\d,]+)\s*(?:円)?"),
+)
 
 _ACCOUNT_ENDING_RE = re.compile(
     r"\baccount(?:\s+number)?\s+ending\s+(?:in|with)\s+(\d{4})\b",
@@ -808,6 +822,54 @@ def _extract_credit_reporting_email(subject: str, sender: str, plain_text: str) 
     }
 
 
+def _extract_japanese_order_email(subject: str, sender: str, plain_text: str) -> dict | None:
+    """Extract JPY from Japanese order confirmations with an explicit card payment total."""
+    normalized_subject = unicodedata.normalize("NFKC", subject)
+    normalized_body = unicodedata.normalize("NFKC", plain_text)
+    if not _JAPANESE_ORDER_SUBJECT_RE.search(normalized_subject):
+        return None
+    if not _JAPANESE_ORDER_PAYMENT_RE.search(normalized_body):
+        return None
+
+    total = None
+    for line in normalized_body.splitlines():
+        for pattern in _JAPANESE_ORDER_TOTAL_PATTERNS:
+            match = pattern.search(line)
+            if match:
+                total = int(match.group(1).replace(",", ""))
+                break
+        if total is not None:
+            break
+    if total is None or total <= 0:
+        return None
+
+    display_name, address = parseaddr(sender)
+    local, _, domain = address.lower().partition("@")
+    if domain.endswith("bosch.com"):
+        merchant = "bosch"
+    elif domain.endswith("arigaen.co.jp"):
+        merchant = "arigaen golf"
+    elif domain == "rakuten.co.jp":
+        shop = re.search(r"ショップ[「『]([^」』\n]+)", normalized_body)
+        merchant = shop.group(1).replace("楽天市場店", "").strip() if shop else display_name.strip()
+    elif display_name.strip():
+        merchant = display_name.strip()
+    else:
+        merchant = local.replace("-", " ").strip()
+    if not merchant:
+        return None
+
+    return {
+        "merchant": merchant,
+        "total": total,
+        "receipt_date": None,
+        "purchaser": None,
+        "card_last4": None,
+        "currency": "JPY",
+        "processed_by": "email-japanese-order",
+    }
+
+
 def _extract_structured_finance_email(subject: str, sender: str, plain_text: str) -> dict | None:
     """Return structured fields for known finance/payment notification emails."""
     return (
@@ -829,6 +891,7 @@ def _extract_structured_finance_email(subject: str, sender: str, plain_text: str
         or _extract_ticket_delivery_email(subject, plain_text)
         or _extract_xanterra_reservation_email(subject, sender, plain_text)
         or _extract_credit_reporting_email(subject, sender, plain_text)
+        or _extract_japanese_order_email(subject, sender, plain_text)
     )
 
 
