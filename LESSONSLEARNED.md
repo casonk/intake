@@ -197,6 +197,9 @@ Unlike `CHATHISTORY.md`, this file should keep only reusable lessons that should
   do not. Role-like names (`support@`, `info@`, `hello@`) are not automated senders.
 - A user's "return to Inbox" must stick: it gives the message a new UID, so key the skip on the recorded
   Message-ID (triage) and leave `triage-*` rows alone in the receipt loop, or the daemon silently undoes the undo.
+- A receipt-fetch dry run only discovers candidate messages; it does not exercise inline extraction or prove filing.
+  Verify per-message tracking rows and Gmail labels after a live run, and account for configured external classifiers
+  before sending private email through the normal pipeline.
 - Gmail over IMAP: change labels with `UID STORE +/-X-GM-LABELS` on the `[Gmail]/All Mail` UID (atomic, no
   copy-then-delete); system labels are bare atoms (`\Inbox`), user labels quoted; verify the UID's `X-GM-MSGID`
   before every change; index by `X-GM-MSGID` so a message with several labels is one row.
@@ -207,3 +210,5 @@ Unlike `CHATHISTORY.md`, this file should keep only reusable lessons that should
   hook fails in CI though it passed locally. Keep such lines short, and run `pre-commit run --all-files` twice.
 - A `gh pr checks` loop that stops when nothing is `pending` can exit before the test jobs have registered; wait for
   the test jobs by name and compare the PR head SHA with the commit you mean to merge.
+- Restart `intake-daemon` after changing mail code: it keeps the modules it loaded at start, so a fix in the checkout changes nothing until then.
+- Recognise career mail before inbox triage can file it as a notice or promotion; take employer names from the applications career already holds rather than a hand-kept domain list.

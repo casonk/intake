@@ -88,6 +88,19 @@ def test_keeps_anything_that_could_need_a_human(sender, subject, extra):
     assert decision.kind == "keep" and decision.label is None
 
 
+@pytest.mark.parametrize(
+    ("sender", "subject"),
+    [
+        ("noreply@workday.com", "Your application has been received"),
+        ("jobs@example.com", "Thank you for applying"),
+        ("noreply@example.com", "Interview invitation"),
+    ],
+)
+def test_career_mail_is_not_filed_as_promo_or_notice(sender, subject):
+    decision = decide(sender, subject, List_Unsubscribe="<x>")
+    assert decision.kind == "keep" and decision.label is None
+
+
 NOW = datetime(2026, 11, 24, tzinfo=UTC)
 PULSE = frozenset({"pulse@mail.tokenmetrics.com"})
 

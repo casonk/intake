@@ -80,8 +80,9 @@ class SR:
         return cm()
 
     @staticmethod
-    def build_search_terms(*, from_contains, since_days):
-        return ["FROM", from_contains, f"SINCE{since_days}"]
+    def build_search_terms(*, from_contains, since_days, subject_contains=""):
+        found = ["SUBJECT", subject_contains] if subject_contains else ["FROM", from_contains]
+        return [*found, f"SINCE{since_days}"]
 
     @staticmethod
     def parse_int_uid_list(data):
@@ -313,6 +314,29 @@ def test_a_portal_message_names_its_employer_from_the_subject(career):
     )
     jm.fetch_actions(career.settings(), verbose=False)
     assert "- Organization: Acme" in records(career.root)[0].read_text()
+
+
+def test_a_portal_sender_slug_identifies_the_employer_when_subject_is_generic():
+    assert (
+        jm._employer_for_sender(
+            "allstate@myworkday.com",
+            {},
+            "Your application has been received",
+        )
+        == "Allstate"
+    )
+    assert jm._employer_for_sender("no-reply@myworkday.com", {}, "Application received") == ""
+
+
+def test_employer_inference_handles_interest_in_joining_subjects():
+    assert (
+        jm._employer_for_sender(
+            "no-reply@ashbyhq.com",
+            {},
+            "Thank you for your interest in joining Reddit",
+        )
+        == "Reddit"
+    )
 
 
 def test_html_only_mail_is_converted_to_text(career):
@@ -733,3 +757,93 @@ def test_related_applications_are_sorted_whatever_order_the_filesystem_lists_the
         Path, "glob", lambda self, pattern: iter(sorted(real(self, pattern), reverse=True))
     )
     assert jm._related_applications(root, "Acme", "") == [a, b]
+
+
+KNOWN = ["Allstate", "CoreWeave", "DoorDash", "PayPal (Venmo)", "Reddit", "Thomson Reuters"]
+
+
+@pytest.mark.parametrize(
+    ("sender", "subject", "employer"),
+    [
+        ("MyHR <allstate@myworkday.com>", "Thank you for applying!", "Allstate"),
+        (
+            "no-reply@us.greenhouse-mail.io",
+            "Thank you for your interest in joining Reddit",
+            "Reddit",
+        ),
+        (
+            "CoreWeave Recruiting <no-reply@appreview.gem.com>",
+            "Important information about your application to CoreWeave",
+            "CoreWeave",
+        ),
+        ("no-reply@doordash.com", "Thank you for applying to DoorDash", "DoorDash"),
+        (
+            "thomsonreuters@myworkday.com",
+            "Thomson Reuters received your application!",
+            "Thomson Reuters",
+        ),
+        ("service@paypal.com", "Your receipt", "PayPal (Venmo)"),
+        ("news@example.com", "Thank you for applying sunscreen", ""),
+    ],
+)
+def test_an_applied_to_employer_is_recognised_from_subject_or_sender(sender, subject, employer):
+    assert jm._employer_for_sender(sender, {}, subject, KNOWN) == employer
+
+
+@pytest.mark.parametrize(
+    ("subject", "body"),
+    [
+        ("Thanks for applying", "We got your application."),
+        ("Application update", "Dear Sam, we have received your job application."),
+        ("Thank you so much for applying", "More soon."),
+    ],
+)
+def test_other_confirmation_wordings_are_confirmations(subject, body):
+    assert jm.classify(subject, body) == "confirmation"
+
+
+def test_an_employers_own_domain_is_filed_only_when_it_answers_an_application(career):
+    folder = career.root / "applications" / "jobs" / "x"
+    folder.mkdir(parents=True)
+    (folder / "application.md").write_text("---\norganization: Acme Robotics\n---\n")
+    career.setup(
+        {
+            1: raw(
+                sender="no-reply@acmerobotics.com",
+                subject="Thank you for applying",
+                body="Your application is with us.",
+            ),
+            2: raw(
+                sender="shop@acmerobotics.com",
+                subject="Please update your profile",
+                body="Your career as a customer.",
+                message_id="<m2@x>",
+            ),
+        }
+    )
+    jm.fetch_actions(career.settings(), verbose=False)
+    saved = records(career.root)
+    assert len(saved) == 1 and "- Organization: Acme Robotics" in saved[0].read_text()
+
+
+def test_an_interview_that_may_happen_is_still_a_confirmation():
+    body = "Thanks for applying. We will contact you if we need more information or to schedule an interview."
+    assert jm.classify("Thank you for applying", body) == "confirmation"
+    assert jm.classify("Next step", "Please schedule your interview this week.") == "interview"
+
+
+def test_a_message_naming_one_role_relates_only_to_that_application(career):
+    for folder, role in (
+        ("a", "Senior Data Platform Engineer"),
+        ("b", "Senior Systems Engineer, Enterprise"),
+    ):
+        path = career.root / "applications" / "jobs" / folder
+        path.mkdir(parents=True)
+        (path / "application.md").write_text(f"---\norganization: Acme\nrole: {role}\n---\n")
+    named = jm._related_applications(
+        career.root, "Acme", "Not moving forward for the Senior Data Platform Engineer  role."
+    )
+    assert named == ["applications/jobs/a"]
+    assert (
+        len(jm._related_applications(career.root, "Acme", "Thank you for applying to Acme.")) == 2
+    )

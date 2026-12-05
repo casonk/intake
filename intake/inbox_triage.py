@@ -55,6 +55,16 @@ HARD_KEEP_SUBJECT_RE = re.compile(
     r"delivered|shipped)(?:s|es)?\b",
     re.IGNORECASE,
 )
+# Keep high-signal application and interview mail in the Inbox, even when marked bulk or sent
+# from an automated address, so the career-mail pass can handle it on a later fetch.
+CAREER_KEEP_SUBJECT_RE = re.compile(
+    r"\b(?:thank(?:s| you)(?: so much)? for (?:applying|your application|your interest)|"
+    r"application (?:was |has been )?received|we(?:'ve| have) received your application|"
+    r"(?:important information about|an update on) your application|"
+    r"received your application|interview invitation|schedule (?:an? |your )?interview|"
+    r"candidate (?:profile|portal))\b",
+    re.IGNORECASE,
+)
 # Words that keep *non-bulk* mail (a trip, a ticket, an alert) but that marketing reuses
 # ("extending your trip", "no lift ticket", "important updates", "promo code"), so bulk headers
 # override them and the mail is filed as a promo.
@@ -224,6 +234,8 @@ def classify_headers(
         if file_notes and not is_reply(headers) and _only_to_yourself(headers, own_addresses):
             return Decision("note", "a note to yourself", labels["note"])
         return Decision("keep", REASON_SELF_NOTE)
+    if CAREER_KEEP_SUBJECT_RE.search(subject):
+        return Decision("keep", "career application or interview subject")
     if any(re.search(pattern, subject, re.IGNORECASE) for pattern in notice_subject_res):
         return Decision("notice", "informational subject", labels["notice"])
     if HARD_KEEP_SUBJECT_RE.search(subject):
