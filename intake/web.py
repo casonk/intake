@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import hmac
+import ipaddress
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -29,6 +31,9 @@ _STATIC_ASSETS = {
     "/_vendor/render-md.js": "render-md.js",
 }
 CHROME_TAG = b'<script src="/_portfolio/chrome.js" defer></script>'
+BENCHMARK_HEADER = "X-Tachometer-Safe-Mutation"
+BENCHMARK_HEADER_VALUE = "synthetic-v1"
+BENCHMARK_PATH = "/api/benchmark/mail-review"
 
 
 def with_chrome(document: bytes) -> bytes:
@@ -110,9 +115,31 @@ class _ReportHandler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(response.body)
 
+    def _benchmark_access(self) -> bool:
+        try:
+            loopback = ipaddress.ip_address(self.client_address[0]).is_loopback
+        except ValueError:
+            loopback = False
+        return loopback and hmac.compare_digest(
+            self.headers.get(BENCHMARK_HEADER, ""), BENCHMARK_HEADER_VALUE
+        )
+
     def do_POST(self) -> None:  # noqa: N802
         """Only the mail review actions accept POST; everything else stays read-only."""
         if self._host_refused():
+            return
+        if self.path == BENCHMARK_PATH and self._mail_app is not None:
+            if not self._benchmark_access():
+                self.send_error(403, "Benchmark access required")
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = -1
+            if length < 0 or length > 16 * 1024:
+                self.send_error(413, "Request too large")
+                return
+            self._send_mail(self._mail_app.benchmark_review(self.rfile.read(length)))
             return
         if not self._is_mail_path():
             self.send_error(405, "Method not allowed")
@@ -133,6 +160,10 @@ class _ReportHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         if self._host_refused():
+            return
+        if self.path.startswith(f"{BENCHMARK_PATH}/") and self._mail_app is not None:
+            nonce = self.path.removeprefix(f"{BENCHMARK_PATH}/")
+            self._send_mail(self._mail_app.benchmark_review_state(nonce))
             return
         if self._is_mail_path():
             self._send_mail(

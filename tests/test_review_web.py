@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import http.client
+import json
 import re
 import threading
 from functools import partial
@@ -261,6 +262,46 @@ def test_non_mail_paths_stay_read_only(server):
         req(httpd, "POST", "/intake-report.html", body="x", headers={"Content-Length": "1"})[0]
         == 405
     )
+
+
+def test_tachometer_review_mutation_is_local_hidden_and_bounded(server, db_path):
+    httpd, _ = server
+    headers = {
+        "Content-Type": "application/json",
+        "X-Tachometer-Safe-Mutation": "synthetic-v1",
+    }
+    assert req(httpd, "POST", "/api/benchmark/mail-review", body=b"{}", headers=headers)[0] == 400
+    assert (
+        req(
+            httpd,
+            "POST",
+            "/api/benchmark/mail-review",
+            body=json.dumps({"nonce": "mutation-0001"}),
+            headers={"Content-Type": "application/json"},
+        )[0]
+        == 403
+    )
+
+    for nonce in ("mutation-0001", "mutation-0002"):
+        status, _, _ = req(
+            httpd,
+            "POST",
+            "/api/benchmark/mail-review",
+            body=json.dumps({"nonce": nonce}),
+            headers=headers,
+        )
+        assert status == 202
+        assert req(httpd, "GET", f"/api/benchmark/mail-review/{nonce}")[0] == 200
+
+    assert req(httpd, "GET", "/api/benchmark/mail-review/mutation-0001")[0] == 404
+    conn = mi.connect(db_path)
+    rows = conn.execute(
+        "SELECT gm_msgid, reviewed_at, gone FROM messages WHERE gm_msgid LIKE 'tachometer-review-%'"
+    ).fetchall()
+    conn.close()
+    assert [row["gm_msgid"] for row in rows] == ["tachometer-review-mutation-0002"]
+    assert rows[0]["reviewed_at"] is not None and rows[0]["gone"] == 1
+    assert "Tachometer synthetic" not in req(httpd, "GET", "/mail/search?q=Tachometer")[1]
 
 
 # -- host guard and wiring -----------------------------------------------------------------

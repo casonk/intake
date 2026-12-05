@@ -12,6 +12,9 @@ Unlike `CHATHISTORY.md`, this file should keep only reusable lessons that should
 
 ## Lessons
 
+- A mail-review latency benchmark must never toggle a real message or call mailbox actions. Write
+  one bounded synthetic row through the local SQLite index, mark it `gone` so every owner view and
+  search excludes it, and require both loopback access and the explicit Tachometer mutation header.
 - Audit email discovery separately from extraction: a finance-related attachment can be missed before its MIME parts are inspected if the subject/sender filters never select the message. Compare recent INBOX and All Mail read-only, and distinguish real attached documents from online statement links and signature images.
 - For non-ASCII IMAP subject searches, enable `UTF8=ACCEPT` before selecting the mailbox and omit `CHARSET` in `UID SEARCH`; a stale `unmatched` record should get one parser recheck after rules expand, then remain terminal if it still does not match.
 - Fetch candidates with `BODY.PEEK[]` and select read-only for dry runs; `RFC822` fetches can mark skipped messages read before intake has saved anything. Inspect PDFs before ignoring a scheduled-notice body, and accept plain-text bodies as well as HTML.
