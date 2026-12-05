@@ -48,11 +48,19 @@ PORTAL_SENDERS = (
     "ashbyhq.com",
 )
 _SUBJECT_EMPLOYER = re.compile(
-    r"\b(?:application to|applying to|interest in .+? at|position at|role at|at|with|to)\s+"
-    r"(?P<org>[A-Z0-9][\w&.,'’ -]{0,60}?)\s*(?:[!.:|]|$)"
+    r"\b(?:application to|applying to|interest in(?: joining)?|position at|role at|at|with|to)\s+"
+    r"(?P<org>[A-Z0-9][\w&.,'’ -]{0,60}?)\s*(?:[!.:|]|$)",
+    re.I,
+)
+_GENERIC_PORTAL_LOCAL = re.compile(
+    r"^(?:no[-_.]?reply|do[-_.]?not[-_.]?reply|donotreply|notification|notifications|"
+    r"recruiting|careers?|jobs?|talent|noreply)$",
+    re.I,
 )
 _CODE_SUBJECT = re.compile(r"\b(?:security|verification|one-time|confirmation) code\b", re.I)
 _CODE_VALUE = re.compile(r"(?:code|application)\b[^:\n]{0,80}:\s*([A-Za-z0-9]{6,12})\b")
+# A sentence that only says what may happen.
+_CONDITIONAL = re.compile(r"[^.!?\n]*\bif\b[^.!?\n]*\binterview\b[^.!?\n]*", re.I)
 # Order matters: the first kind that matches wins.
 _KINDS = (
     (
@@ -85,8 +93,9 @@ _KINDS = (
     (
         "confirmation",
         re.compile(
-            r"thank you for (?:applying|your application|your interest)|application (?:was |has been )?"
-            r"received|we(?:'ve| have) received your application|received your application",
+            r"thank(?:s| you)(?: so much)? for (?:applying|your application|your interest)|"
+            r"application (?:was |has been )?received|received your (?:job )?application|"
+            r"we(?:'ve| have)? got your application",
             re.I,
         ),
     ),
@@ -193,24 +202,80 @@ def _configured_employer(sender: str, employers: dict[str, str]) -> str:
     return ""
 
 
-def _employer_for_sender(sender: str, employers: dict[str, str], subject: str = "") -> str:
-    """The employer a message is from: an exact address key, a domain key, or a portal's subject line."""
+# Subjects an application answers with, searched across every sender: many employers write from
+# their own domain or a service no list names.
+APPLICATION_SUBJECTS = ("applying", "application", "your interest", "interview")
+# What mail from a sender that is neither configured nor a portal may be filed as.
+_ANSWER_KINDS = {"confirmation", "rejection", "screening", "interview", "offer"}
+
+
+def _squash(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def known_organizations(root: Path) -> list[str]:
+    """The organizations career has applications for, longest name first."""
+    names = set()
+    for path in (root / "applications").glob("*/**/application.md"):
+        if found := re.search(
+            r"(?m)^organization:[ \t]*(\S.*?)[ \t]*$", path.read_text(encoding="utf-8")
+        ):
+            names.add(found.group(1).strip("\"'"))
+    return sorted(names, key=lambda name: (-len(name), name))
+
+
+def _known_employer(sender: str, subject: str, known: list[str]) -> str:
+    """The applied-to organization a message names: in its subject, or as its sender."""
+    for name in known:  # "(Venmo)" and the like are not part of how an employer signs
+        short = re.sub(r"\s*\(.*?\)", "", name).strip()
+        if len(_squash(short)) >= 3 and re.search(
+            rf"(?<![A-Za-z0-9]){re.escape(short)}(?![A-Za-z0-9])", subject, re.I
+        ):
+            return name
+    display, address = parseaddr(sender)
+    local, _, domain = address.lower().partition("@")
+    labels = {_squash(local), *(_squash(part) for part in domain.split(".")[:-1])}
+    signed = _squash(display)
+    for name in known:
+        key = _squash(re.sub(r"\s*\(.*?\)", "", name))
+        if len(key) >= 3 and (key in labels or (len(key) >= 5 and signed.startswith(key))):
+            return name
+    return ""
+
+
+def _employer_for_sender(
+    sender: str, employers: dict[str, str], subject: str = "", known: list[str] | None = None
+) -> str:
+    """The employer a message is from: configured sender, an applied-to organization, or, for an
+    application portal, its subject line or sender name."""
     if configured := _configured_employer(sender, employers):
         return configured
+    if named := _known_employer(sender, subject, known or []):
+        return named
+    if not _is_portal(sender):
+        return ""
+    found = _SUBJECT_EMPLOYER.search(subject)
+    if found:
+        name = found.group("org").strip(" .,-")
+        known = {str(v).lower(): str(v) for v in employers.values()}
+        return known.get(name.lower(), name)
     if _is_portal(sender):
-        found = _SUBJECT_EMPLOYER.search(subject)
-        if found:
-            name = found.group("org").strip(" .,-")
-            known = {str(v).lower(): str(v) for v in employers.values()}
-            return known.get(name.lower(), name)
+        local = parseaddr(sender)[1].partition("@")[0].split("+", 1)[0]
+        if not local or _GENERIC_PORTAL_LOCAL.fullmatch(local):
+            return ""
+        words = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", local)
+        words = re.sub(r"[-_.]+", " ", words)
+        return " ".join(part.capitalize() for part in words.split())
     return ""
 
 
 def classify(subject: str, body: str) -> str:
     """confirmation, request, screening, interview, offer, or rejection; "" for unrelated mail."""
     text = f"{subject}\n{body[:6000]}"
+    unconditional = _CONDITIONAL.sub("", text)
     for kind, pattern in _KINDS:
-        if pattern.search(text):
+        # "we'll contact you if we need to schedule an interview" invites nobody
+        if pattern.search(unconditional if kind in {"interview", "screening", "request"} else text):
             return kind
     return ""
 
@@ -263,7 +328,7 @@ def _is_actionable(subject: str, body: str) -> bool:
 
 
 def _related_applications(root: Path, organization: str, text: str) -> list[str]:
-    matches = []
+    matches: list[tuple[str, str]] = []
     requisitions = {value.upper() for value in _REQUISITION.findall(text)}
     for path in (root / "applications").glob("*/**/application.md"):
         content = path.read_text(encoding="utf-8")
@@ -272,8 +337,20 @@ def _related_applications(root: Path, organization: str, text: str) -> list[str]
         requisition = _REQUISITION.search(content)
         if requisitions and requisition and requisition.group().upper() not in requisitions:
             continue
-        matches.append(str(path.parent.relative_to(root)))
-    return sorted(matches)
+        role = re.search(r"(?m)^role:[ \t]*(\S.*?)[ \t]*$", content)
+        matches.append((str(path.parent.relative_to(root)), _squash(role.group(1)) if role else ""))
+    return sorted(_named_roles(matches, _squash(text)))
+
+
+def _named_roles(matches: list[tuple[str, str]], text: str) -> list[str]:
+    """The applications whose role the message names, or all of the employer's when it names none:
+    a rejection for one role must not count against the others."""
+    named = [(folder, role) for folder, role in matches if len(role) >= 12 and role in text]
+    # "Software Engineer" inside "Software Engineer, Platform" is the longer role, not both.
+    longest = [
+        f for f, role in named if not any(role != other and role in other for _, other in named)
+    ]
+    return longest or [folder for folder, _ in matches]
 
 
 def _record_path(root: Path, message_id: str) -> Path:
@@ -468,11 +545,14 @@ def fetch_actions(
         status, _ = select_mailbox(conn, mailbox, readonly=not file_mail)
         if status != "OK":
             raise RuntimeError(f"Cannot select mailbox {mailbox!r}")
+        known = known_organizations(root)
+        since = int(career.get("since_days", 30))
+        searches = [{"from_contains": domain} for domain in [*employers, *alerts, *PORTAL_SENDERS]]
+        if known:
+            searches += [{"from_contains": "", "subject_contains": s} for s in APPLICATION_SUBJECTS]
         uids: set[int] = set()
-        for domain in [*employers, *alerts, *PORTAL_SENDERS]:
-            terms = sr.build_search_terms(
-                from_contains=domain, since_days=int(career.get("since_days", 30))
-            )
+        for search in searches:
+            terms = sr.build_search_terms(**search, since_days=since)
             status, data = conn.uid("search", config.imap.search_charset, *terms)
             if status == "OK":
                 uids.update(sr.parse_int_uid_list(data))
@@ -484,7 +564,7 @@ def fetch_actions(
             email = message_from_bytes(payload, policy=default_policy)
             sender = sr.decode_mime_header(email.get("From"))
             subject = sr.decode_mime_header(email.get("Subject"))
-            organization = _employer_for_sender(sender, employers, subject)
+            organization = _employer_for_sender(sender, employers, subject, known)
             alert_org = _configured_employer(sender, alerts)
             if not organization and not alert_org:
                 continue
@@ -533,6 +613,9 @@ def fetch_actions(
             kind = classify(subject, body)
             if not kind or not (_CAREER.search(f"{subject} {body[:6000]}") or _is_portal(sender)):
                 continue
+            listed = _configured_employer(sender, employers) or _is_portal(sender)
+            if not listed and kind not in _ANSWER_KINDS:
+                continue  # a shop or bank that is also an employer asks things of customers too
             path = _record_path(root, message_id)
             if refile and path.exists():
                 ticked = "- [x]" in path.read_text(encoding="utf-8").lower()

@@ -443,6 +443,27 @@ def test_japanese_shipping_notice_is_not_a_receipt():
     )
 
 
+def test_airbnb_receipt_requires_total_and_payment_method():
+    from intake.email_finance import _extract_airbnb_receipt_email
+
+    subject = "Confirmed: Your trip, here’s your Airbnb receipt"
+    sender = "Airbnb <automated@airbnb.com>"
+    body = "PRICE BREAKDOWN\nTotal (USD) $275.00\nPAYMENT\nApple Pay $275.00"
+    parsed = _extract_airbnb_receipt_email(subject, sender, body)
+
+    assert parsed is not None
+    assert parsed["merchant"] == "Airbnb"
+    assert parsed["total"] == 275.0
+    assert parsed["currency"] == "USD"
+    assert parsed["category"] == "travel/lodging"
+    assert parsed["processed_by"] == "email-airbnb-receipt"
+    assert (
+        _extract_airbnb_receipt_email(subject, sender, "PRICE BREAKDOWN\nTotal (USD) $275.00")
+        is None
+    )
+    assert _extract_airbnb_receipt_email(subject, "noreply@other.example", body) is None
+
+
 def test_fanduel_dormancy_requires_matching_sender_and_subject():
     from intake.email import _extract_structured_finance_email
 

@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Career mail from an applied-to employer is recognised by its subject or sender, including its own domain and generic Workday subjects; more confirmation wordings count, and a conditional mention of an interview is no invitation.
+
 - The digest page re-renders its Markdown in the browser with the same vendored `marked` + DOMPurify pair the career UI uses (copied to `intake/static/vendor`, served from a fixed `/_vendor/` whitelist, no CDN); the server-rendered HTML stays as the no-script fallback.
 
 - The promotions digest also renders as a themed HTML page (`promos-latest.html`, served with the reports, escaped, no scripts) beside the Markdown; `intake promos digest --no-html` keeps Markdown only. The emailed copy stays plain text.

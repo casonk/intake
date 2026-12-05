@@ -822,6 +822,45 @@ def _extract_credit_reporting_email(subject: str, sender: str, plain_text: str) 
     }
 
 
+_AIRBNB_TOTAL_RE = re.compile(
+    r"^\s*Total\s+\((?P<currency>[A-Z]{3})\)[ \t]*"
+    r"[$¥￥€£]?[ \t]*(?P<total>[\d,]+(?:\.\d{2})?)[ \t]*$",
+    re.I | re.M,
+)
+_AIRBNB_PAYMENT_METHOD_RE = re.compile(
+    r"\b(?:Apple Pay|Visa|Mastercard|American Express|Amex|Discover|PayPal|Google Pay|JCB)\b",
+    re.I,
+)
+
+
+def _extract_airbnb_receipt_email(subject: str, sender: str, plain_text: str) -> dict | None:
+    """Extract Airbnb's explicit, paid trip receipt; ignore reservation quotes."""
+    address = parseaddr(sender)[1].lower()
+    domain = address.rpartition("@")[2]
+    if domain != "airbnb.com" or not re.search(r"\bAirbnb receipt\b", subject, re.I):
+        return None
+    payment_heading = re.search(r"^\s*PAYMENT\s*$", plain_text, re.I | re.M)
+    total = _AIRBNB_TOTAL_RE.search(plain_text)
+    if not payment_heading or not total:
+        return None
+    payment_section = plain_text[payment_heading.end() : payment_heading.end() + 500]
+    if not _AIRBNB_PAYMENT_METHOD_RE.search(payment_section):
+        return None
+    currency = total.group("currency").upper()
+    if currency not in {"USD", "CAD", "EUR", "GBP", "JPY", "AUD", "CHF"}:
+        return None
+    return {
+        "merchant": "Airbnb",
+        "total": float(total.group("total").replace(",", "")),
+        "receipt_date": None,
+        "purchaser": None,
+        "card_last4": None,
+        "currency": currency,
+        "category": "travel/lodging",
+        "processed_by": "email-airbnb-receipt",
+    }
+
+
 def _extract_japanese_order_email(subject: str, sender: str, plain_text: str) -> dict | None:
     """Extract JPY from Japanese order confirmations with an explicit card payment total."""
     normalized_subject = unicodedata.normalize("NFKC", subject)
@@ -886,6 +925,7 @@ def _extract_structured_finance_email(subject: str, sender: str, plain_text: str
         or _extract_irs_payment_email(subject, sender, plain_text)
         or _extract_nelnet_billing_email(subject, sender, plain_text)
         or _extract_wise_payment_email(subject, sender, plain_text)
+        or _extract_airbnb_receipt_email(subject, sender, plain_text)
         or _extract_booking_receipt_email(subject, sender, plain_text)
         or _extract_uber_ride_receipt_email(subject, sender, plain_text)
         or _extract_ticket_delivery_email(subject, plain_text)
