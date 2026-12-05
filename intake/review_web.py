@@ -34,6 +34,8 @@ from intake.mail_actions import MailActionError
 PAGE_SIZE = 40
 MAX_FORM_BYTES = 16 * 1024
 CSRF_COOKIE = "intake_csrf"
+BENCHMARK_PREFIX = "tachometer-review-"
+BENCHMARK_NONCE = re.compile(r"[A-Za-z0-9_-]{8,128}")
 CSP = (
     "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; "
     "img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
@@ -370,6 +372,59 @@ class MailApp:
         )
 
     # -- POST ----------------------------------------------------------------------------
+
+    def benchmark_review(self, body: bytes) -> Response:
+        """Exercise the canonical local-review write with one hidden synthetic row."""
+        try:
+            payload = json.loads(body)
+        except (UnicodeDecodeError, ValueError):
+            payload = None
+        nonce = str(payload.get("nonce") if isinstance(payload, dict) else "")
+        if not BENCHMARK_NONCE.fullmatch(nonce):
+            return Response(
+                400, b'{"error":"valid nonce required","ok":false}\n', "application/json"
+            )
+        msgid = f"{BENCHMARK_PREFIX}{nonce}"
+        conn = self._connect()
+        try:
+            conn.execute("DELETE FROM messages WHERE gm_msgid LIKE ?", (f"{BENCHMARK_PREFIX}%",))
+            mailindex.upsert(
+                conn,
+                {
+                    "gm_msgid": msgid,
+                    "uid": 0,
+                    "subject": "Tachometer synthetic review mutation",
+                    "labels": [],
+                },
+            )
+            conn.execute("UPDATE messages SET gone=1 WHERE gm_msgid=?", (msgid,))
+            mailindex.mark_reviewed(conn, msgid)
+            conn.commit()
+        finally:
+            conn.close()
+        return Response(
+            202, json.dumps({"nonce": nonce, "ok": True}).encode() + b"\n", "application/json"
+        )
+
+    def benchmark_review_state(self, nonce: str) -> Response:
+        """Read the synthetic state from the same SQLite row the mutation wrote."""
+        if not BENCHMARK_NONCE.fullmatch(nonce):
+            return Response(
+                400, b'{"error":"valid nonce required","ok":false}\n', "application/json"
+            )
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT reviewed_at FROM messages WHERE gm_msgid=? AND gone=1",
+                (f"{BENCHMARK_PREFIX}{nonce}",),
+            ).fetchone()
+        finally:
+            conn.close()
+        if row is None or row["reviewed_at"] is None:
+            return Response(404, b'{"error":"nonce not found","ok":false}\n', "application/json")
+        return Response(
+            200, json.dumps({"nonce": nonce, "ok": True}).encode() + b"\n", "application/json"
+        )
 
     def post(self, raw_path: str, body: bytes, *, headers, cookie_header: str = "") -> Response:
         """Handle a form POST: CSRF and Origin are checked before anything is touched."""
