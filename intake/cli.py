@@ -3346,15 +3346,36 @@ def _cmd_mail(args: argparse.Namespace, settings: dict) -> None:
             try:
                 cfg = semantic.config_from(settings, _mail_index_path(settings))
                 if args.mail_command == "embed":
-                    done = semantic.embed_index(
-                        conn,
-                        cfg,
-                        limit=args.limit,
-                        progress=lambda n, total: print(f"\r  embedded {n}/{total}", end=""),
-                    )
+                    bodies = None
+                    if not args.excerpt_only:
+                        from intake.email import _load_shock_relay  # noqa: PLC0415
+
+                        sr_path = settings.get("email", {}).get("shock_relay_config", "")
+                        if not sr_path:
+                            raise SystemExit(
+                                "Set [email] shock_relay_config, or use --excerpt-only"
+                            )
+                        sr = _load_shock_relay(sr_path)
+                        sr_config = sr.load_config(sr_path)
+                        sr.validate_imap(sr_config)
+                        bodies = semantic.MailboxBodies(sr, sr_config)
+                    try:
+                        done = semantic.embed_index(
+                            conn,
+                            cfg,
+                            bodies=bodies,
+                            limit=args.limit,
+                            progress=lambda n, c: print(
+                                f"\r  {n} message(s), {c} chunk(s)", end="", flush=True
+                            ),
+                        )
+                    finally:
+                        if bodies is not None:
+                            bodies.close()
                     print(
-                        f"\nSemantic index ({cfg.model}): {done.embedded} embedded, "
-                        f"{done.unchanged} unchanged, {done.removed} removed"
+                        f"\nSemantic index ({cfg.model}): {done.embedded} message(s) embedded "
+                        f"({done.full} from the full body), {done.chunks} chunk(s), "
+                        f"{done.unchanged} unchanged, {done.removed} vector(s) removed"
                     )
                 else:
                     hits = semantic.search(
@@ -5073,6 +5094,11 @@ def main() -> None:
         "embed", help="Embed new/changed indexed mail with a local model (semantic search)"
     )
     p_mail_embed.add_argument("--limit", type=int, default=None, help="Max messages this run")
+    p_mail_embed.add_argument(
+        "--excerpt-only",
+        action="store_true",
+        help="Embed the stored excerpt only; do not read full bodies from the mailbox",
+    )
     p_mail_semantic = p_mail_sub.add_parser(
         "semantic", help="Search the indexed mail by meaning (needs 'mail embed' first)"
     )

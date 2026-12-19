@@ -66,6 +66,9 @@ CAREER_KEEP_SUBJECT_RE = re.compile(
     r"application (?:was |has been )?received|we(?:'ve| have) received your application|"
     r"(?:important information about|an update on) your application|"
     r"received your application|interview invitation|schedule (?:an? |your )?interview|"
+    r"your (?:job )?application (?:to|for|with|status|has|was|is)|"
+    r"application (?:status|update)|(?:update|follow[- ]up) (?:on|regarding|to) your|"
+    r"closed your application|candidacy|"
     r"candidate (?:profile|portal))\b",
     re.IGNORECASE,
 )

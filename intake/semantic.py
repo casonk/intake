@@ -1,14 +1,15 @@
 """Semantic search over the local mail index.
 
-The mail index (``intake.mailindex``) already holds, per message, the sender, subject and a
-cleaned body excerpt.  This module embeds that text with a **local** Ollama embedding model and
-keeps the vectors in an embedded Qdrant store next to the index (``data/mailvec``), so mail text
-never leaves the machine and no extra service is needed.
+Messages still in the mailbox are embedded from their **full body**: it is read from All Mail
+(read-only, ``BODY.PEEK``), cleaned, split into overlapping chunks, and every chunk is embedded
+with the message's subject and sender on top.  Messages that have left the mailbox, and messages
+too large to fetch, fall back to the cleaned excerpt the index kept.  Embedding uses a **local**
+Ollama model and the vectors live in an embedded Qdrant store next to the index
+(``data/mailvec``), so mail text never leaves the machine and no extra service is needed.
 
-The vector store is a rebuildable cache like the index it comes from: it holds only a point per
-message (keyed by the Gmail message id) and a hash of the embedded text, and ``embed_index``
-re-embeds just the messages whose text changed or are new, and drops the ones that are gone.
-Nothing here touches the mailbox.
+The store is a rebuildable cache: a point per chunk with the Gmail message id and a hash, no
+mail text.  ``embed_index`` re-embeds only messages whose content changed or that are new, and
+drops vectors of rows no longer in the index.  The mailbox is only ever read.
 """
 
 from __future__ import annotations
@@ -26,7 +27,9 @@ DEFAULT_MODEL = "bge-m3"  # multilingual, so the Japanese mail is searchable too
 DEFAULT_URL = "http://localhost:11434"
 COLLECTION = "mail"
 BATCH = 16
-MAX_CHARS = 2400  # an excerpt is capped at 3000; stay well inside the model's context
+CHUNK_CHARS = 1800  # bge-m3 takes far more; small chunks keep each vector about one topic
+CHUNK_OVERLAP = 200
+MAX_CHUNKS = 12  # about 20k characters per message; the rest is signatures and quoted history
 
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
@@ -44,7 +47,9 @@ class SemanticConfig:
 
 @dataclass
 class EmbedResult:
-    embedded: int = 0
+    embedded: int = 0  # messages
+    chunks: int = 0
+    full: int = 0  # messages embedded from their full body (the rest from the excerpt)
     unchanged: int = 0
     removed: int = 0
 
@@ -70,23 +75,78 @@ def config_from(settings: dict, default_path: Path) -> SemanticConfig:
     return SemanticConfig(path=path, model=str(cfg.get("model") or DEFAULT_MODEL), url=url)
 
 
-def message_text(row: sqlite3.Row) -> str:
-    """What gets embedded for a message: who, what, and the cleaned excerpt."""
+def header_text(row: sqlite3.Row) -> str:
+    """What every chunk of a message starts with: who and what."""
     who = row["sender_name"] or row["sender"]
     parts = [f"Subject: {row['subject']}", f"From: {who} <{row['sender']}>"]
     if row["summary"]:
         parts.append(f"Summary: {row['summary']}")
-    parts += ["", row["excerpt"] or ""]
-    return "\n".join(parts)[:MAX_CHARS]
+    return "\n".join(parts)
 
 
-def point_id(gm_msgid: str) -> int:
-    """A stable integer id for a Gmail message id (Qdrant ids are ints or UUIDs)."""
-    return int.from_bytes(hashlib.sha256(gm_msgid.encode()).digest()[:8], "big") >> 1
+def chunk_text(body: str) -> list[str]:
+    """Split a body into overlapping chunks that break on line boundaries where they can."""
+    body = body.strip()
+    if not body:
+        return []
+    chunks: list[str] = []
+    start = 0
+    while start < len(body) and len(chunks) < MAX_CHUNKS:
+        end = min(start + CHUNK_CHARS, len(body))
+        if end < len(body):
+            cut = body.rfind("\n", start + CHUNK_CHARS // 2, end)
+            end = cut if cut > start else end
+        chunks.append(body[start:end].strip())
+        if end >= len(body):
+            break
+        start = max(end - CHUNK_OVERLAP, start + 1)
+    return [c for c in chunks if c]
+
+
+def point_id(gm_msgid: str, chunk: int = 0) -> int:
+    """A stable integer id for a chunk of a Gmail message (Qdrant ids are ints or UUIDs)."""
+    digest = hashlib.sha256(f"{gm_msgid}#{chunk}".encode()).digest()
+    return int.from_bytes(digest[:8], "big") >> 1
 
 
 def text_hash(text: str, model: str) -> str:
     return hashlib.sha256(f"{model}\0{text}".encode()).hexdigest()[:24]
+
+
+class MailboxBodies:
+    """Read-only access to message bodies in All Mail, verified against the Gmail message id."""
+
+    def __init__(self, sr, config, max_bytes: int | None = None) -> None:
+        from intake import mailindex  # noqa: PLC0415
+        from intake.email_provider import select_mailbox  # noqa: PLC0415
+
+        self._sr = sr
+        self._mailindex = mailindex
+        self._max_bytes = max_bytes if max_bytes is not None else mailindex.MAX_FULL_FETCH_BYTES
+        self._cm = sr.open_imap_connection(config)
+        self._conn = self._cm.__enter__()
+        status, _ = select_mailbox(self._conn, mailindex.ALL_MAIL, readonly=True)
+        if status != "OK":
+            self.close()
+            raise SemanticError("Cannot open All Mail read-only")
+
+    def close(self) -> None:
+        self._cm.__exit__(None, None, None)
+
+    def get(self, row: sqlite3.Row) -> str | None:
+        """The full cleaned body, or None when it cannot be read (gone, too large, uid reused)."""
+        if row["gone"] or not row["uid"] or (row["size"] or 0) > self._max_bytes:
+            return None
+        try:
+            status, data = self._conn.uid("fetch", str(row["uid"]), "(X-GM-MSGID BODY.PEEK[])")
+        except Exception:  # noqa: BLE001 - one bad fetch must not stop the run
+            return None
+        if status != "OK" or not data or not isinstance(data[0], tuple):
+            return None
+        if f"X-GM-MSGID {row['gm_msgid']}".encode() not in data[0][0]:
+            return None  # the UID now names a different message
+        payload = self._sr.extract_fetch_payload(data)
+        return self._mailindex.body_text(payload, self._sr) if payload else None
 
 
 def embed(texts: list[str], cfg: SemanticConfig) -> list[list[float]]:
@@ -130,61 +190,97 @@ def _ensure_collection(client, size: int) -> None:
     )
 
 
-def _stored_hashes(client) -> dict[int, str]:
+def _stored(client) -> dict[str, tuple[str, list[int]]]:
+    """gm_msgid -> (content hash, point ids) for everything already embedded."""
+    found: dict[str, tuple[str, list[int]]] = {}
     if not client.collection_exists(COLLECTION):
-        return {}
-    found: dict[int, str] = {}
+        return found
     offset = None
     while True:
         points, offset = client.scroll(
-            COLLECTION, limit=500, offset=offset, with_payload=["hash"], with_vectors=False
+            COLLECTION,
+            limit=500,
+            offset=offset,
+            with_payload=["gm_msgid", "hash"],
+            with_vectors=False,
         )
-        found.update({p.id: (p.payload or {}).get("hash", "") for p in points})
+        for p in points:
+            payload = p.payload or {}
+            digest, ids = found.setdefault(
+                payload.get("gm_msgid", ""), (payload.get("hash", ""), [])
+            )
+            ids.append(p.id)
         if offset is None:
             return found
 
 
 def embed_index(
-    conn: sqlite3.Connection, cfg: SemanticConfig, *, limit: int | None = None, progress=None
+    conn: sqlite3.Connection,
+    cfg: SemanticConfig,
+    *,
+    bodies: MailboxBodies | None = None,
+    limit: int | None = None,
+    progress=None,
 ) -> EmbedResult:
-    """Embed new and changed messages, gone-from-mailbox ones included (the index keeps their
-    text, so they stay searchable history), and drop vectors of rows no longer in the index."""
+    """Embed new and changed messages; full bodies when ``bodies`` can read them.
+
+    Messages that have left the mailbox stay searchable from the excerpt the index kept."""
     from qdrant_client import models  # noqa: PLC0415
 
     result = EmbedResult()
     client = _client(cfg)
     try:
-        stored = _stored_hashes(client)
-        live: set[int] = set()
-        todo: list[tuple[int, str, str, str]] = []
-        for row in conn.execute("SELECT * FROM messages"):
-            pid = point_id(row["gm_msgid"])
-            live.add(pid)
-            text = message_text(row)
-            digest = text_hash(text, cfg.model)
-            if stored.get(pid) == digest:
+        stored = _stored(client)
+        rows = conn.execute("SELECT * FROM messages ORDER BY sent_at DESC").fetchall()
+        known = {row["gm_msgid"] for row in rows}
+        for row in rows:
+            if limit is not None and result.embedded >= limit:
+                break
+            gm = row["gm_msgid"]
+            head = header_text(row)
+            # Cheap hash first: a live message is fully embedded once per size (it never changes).
+            live_key = text_hash(f"full\0{row['size']}\0{CHUNK_CHARS}\0{row['subject']}", cfg.model)
+            old = stored.get(gm)
+            if bodies is not None and old and old[0] == live_key:
                 result.unchanged += 1
+                continue
+            body = bodies.get(row) if bodies is not None else None
+            if body is None and old and old[0] == live_key:
+                # gone or unreadable now, but already embedded from its full body: keep that
+                result.unchanged += 1
+                continue
+            if body is not None:
+                digest, chunks = live_key, chunk_text(body)
             else:
-                todo.append((pid, row["gm_msgid"], text, digest))
-        if limit is not None:
-            todo = todo[:limit]
-        for start in range(0, len(todo), BATCH):
-            chunk = todo[start : start + BATCH]
-            vectors = embed([text for _, _, text, _ in chunk], cfg)
+                chunks = chunk_text(row["excerpt"] or "")
+                digest = text_hash(f"excerpt\0{head}\0{row['excerpt']}", cfg.model)
+            if old and old[0] == digest:
+                result.unchanged += 1
+                continue
+            texts = [f"{head}\n\n{c}" for c in chunks] or [head]
+            vectors: list[list[float]] = []
+            for start in range(0, len(texts), BATCH):
+                vectors += embed(texts[start : start + BATCH], cfg)
             _ensure_collection(client, len(vectors[0]))
+            if old:
+                client.delete(COLLECTION, points_selector=models.PointIdsList(points=old[1]))
             client.upsert(
                 COLLECTION,
                 points=[
                     models.PointStruct(
-                        id=pid, vector=vector, payload={"gm_msgid": gm_msgid, "hash": digest}
+                        id=point_id(gm, n),
+                        vector=vector,
+                        payload={"gm_msgid": gm, "hash": digest, "chunk": n},
                     )
-                    for (pid, gm_msgid, _, digest), vector in zip(chunk, vectors, strict=True)
+                    for n, vector in enumerate(vectors)
                 ],
             )
-            result.embedded += len(chunk)
+            result.embedded += 1
+            result.chunks += len(vectors)
+            result.full += int(body is not None)
             if progress:
-                progress(result.embedded, len(todo))
-        stale = [pid for pid in stored if pid not in live]
+                progress(result.embedded, result.chunks)
+        stale = [pid for gm, (_, ids) in stored.items() if gm not in known for pid in ids]
         if stale:
             client.delete(COLLECTION, points_selector=models.PointIdsList(points=stale))
             result.removed = len(stale)
@@ -215,13 +311,17 @@ def search(
             raise SemanticError("Nothing embedded yet: run 'intake mail embed' first")
         vector = embed([query], cfg)[0]
         # Over-fetch when filtering by queue: the queue comes from labels, which are not stored.
-        fetch = limit * (8 if queue or live_only else 2)
+        fetch = limit * (24 if queue or live_only else 12)
         points = client.query_points(COLLECTION, query=vector, limit=fetch).points
     finally:
         client.close()
     hits: list[Hit] = []
-    for point in points:
+    seen: set[str] = set()
+    for point in points:  # best chunk first; a message is reported once, by its best chunk
         gm_msgid = (point.payload or {}).get("gm_msgid", "")
+        if gm_msgid in seen:
+            continue
+        seen.add(gm_msgid)
         row = mailindex.get_message(conn, gm_msgid)
         if row is None or (live_only and row["gone"]):
             continue

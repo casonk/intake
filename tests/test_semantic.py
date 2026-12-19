@@ -86,3 +86,47 @@ def test_remote_ollama_is_refused_unless_allowed(tmp_path):
 def test_point_ids_and_hashes_are_stable():
     assert semantic.point_id("x") == semantic.point_id("x") != semantic.point_id("y")
     assert semantic.text_hash("a", "m1") != semantic.text_hash("a", "m2")
+
+
+class FakeBodies:
+    """Stands in for MailboxBodies: full text for the messages it knows, None for the rest."""
+
+    def __init__(self, texts):
+        self.texts = texts
+        self.reads = 0
+
+    def get(self, row):
+        self.reads += 1
+        return self.texts.get(row["gm_msgid"])
+
+
+def test_chunk_text_overlaps_and_is_bounded():
+    assert semantic.chunk_text("   ") == []
+    assert semantic.chunk_text("short") == ["short"]
+    long = "\n".join(f"line {n} " + "x" * 80 for n in range(400))
+    chunks = semantic.chunk_text(long)
+    assert 1 < len(chunks) <= semantic.MAX_CHUNKS
+    assert all(len(c) <= semantic.CHUNK_CHARS for c in chunks)
+    assert chunks[0].splitlines()[-1] in chunks[1]  # the overlap carries context across a cut
+
+
+def test_full_body_is_chunked_and_found_by_text_past_the_excerpt(index):
+    conn, cfg = index
+    body = "intro\n" + "filler\n" * 600 + "the bill is due"
+    bodies = FakeBodies({"m2": body})
+    result = semantic.embed_index(conn, cfg, bodies=bodies)
+    assert result.full == 1 and result.chunks > result.embedded  # m2 became several chunks
+    again = semantic.embed_index(conn, cfg, bodies=bodies)
+    assert again.embedded == 0 and again.unchanged == 3
+    hits = semantic.search(conn, cfg, "bill", limit=5)
+    assert [h.gm_msgid for h in hits].count("m2") == 1  # one hit per message, not per chunk
+
+
+def test_gone_message_keeps_its_full_body_vectors(index):
+    conn, cfg = index
+    semantic.embed_index(conn, cfg, bodies=FakeBodies({"m1": "job " * 900}))
+    conn.execute("UPDATE messages SET gone=1 WHERE gm_msgid='m1'")
+    conn.commit()
+    result = semantic.embed_index(conn, cfg, bodies=FakeBodies({}))
+    assert result.embedded == 0  # not downgraded to its excerpt
+    assert semantic.search(conn, cfg, "job", limit=1)[0].gm_msgid == "m1"
