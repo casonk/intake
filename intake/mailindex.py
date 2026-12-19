@@ -496,6 +496,16 @@ def _imap_date(days_ago: int) -> str:
     return when.strftime("%d-%b-%Y")
 
 
+def body_text(payload: bytes, sr) -> str:
+    """The full readable body of a raw message (no length cap): links and boilerplate removed."""
+    from intake.email_text import html_to_text  # noqa: PLC0415
+    from intake.promo_digest import clean_body  # noqa: PLC0415
+
+    msg = message_from_bytes(payload, policy=default_policy)
+    plain, html = sr.extract_message_bodies(msg)
+    return "\n".join(clean_body(plain or (html_to_text(html) if html else "")))
+
+
 def _parse_message(payload: bytes, sr) -> dict:
     from intake.email_text import html_to_text  # noqa: PLC0415
     from intake.promo_digest import clean_body  # noqa: PLC0415

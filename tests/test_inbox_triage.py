@@ -114,6 +114,11 @@ def test_airbnb_marketing_is_still_a_promo():
         ("noreply@workday.com", "Your application has been received"),
         ("jobs@example.com", "Thank you for applying"),
         ("noreply@example.com", "Interview invitation"),
+        ("no-reply@appreview.gem.com", "Your application to Staff Engineer, Cloud Infrastructure"),
+        ("capitalone@myworkday.com", "We’ve closed your application—here’s what to know"),
+        ("no-reply@us.greenhouse-mail.io", "DoorDash Application Status"),
+        ("boeing@myworkday.com", "Update on Your Application - JR2026528939"),
+        ("fmr@myworkday.com", "Follow Up to Your Fidelity Application - Candidacy Update"),
     ],
 )
 def test_career_mail_is_not_filed_as_promo_or_notice(sender, subject):
