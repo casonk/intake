@@ -61,14 +61,44 @@ _CODE_SUBJECT = re.compile(r"\b(?:security|verification|one-time|confirmation) c
 _CODE_VALUE = re.compile(r"(?:code|application)\b[^:\n]{0,80}:\s*([A-Za-z0-9]{6,12})\b")
 # A sentence that only says what may happen.
 _CONDITIONAL = re.compile(r"[^.!?\n]*\bif\b[^.!?\n]*\binterview\b[^.!?\n]*", re.I)
+# Sentences that only describe what could happen ("If you are not selected, ...").
+_HYPOTHETICAL = re.compile(
+    r"[^.!?\n]*\b(?:if|should|in the event|in case|whether)\b[^.!?\n]*[.!?]?", re.I
+)
 # Order matters: the first kind that matches wins.
 _KINDS = (
     (
         "rejection",
         re.compile(
-            r"move forward with other candidates|not (?:to )?(?:move|moving) forward|decided to (?:pursue|proceed with) other|"
-            r"no longer (?:under consideration|being considered)|regret to inform|will not be (?:moving|proceeding)|"
-            r"position has been filled|unable to offer you",
+            r"(?:move|moving|proceed|proceeding|go|going|continue|continuing|advance|advancing)"
+            r"(?: forward| ahead| on)? with (?:other|another|different|a different) "
+            r"(?:candidates?|applicants?|applications?|individuals?|profiles?)|"
+            r"(?:pursu\w+|select\w*|chos\w+|hir\w+) (?:other|another|a different) "
+            r"(?:candidates?|applicants?|individuals?)|"
+            r"(?:not|n['’]t) (?:be )?(?:to )?(?:move|moving|proceed|proceeding|advance|advancing|"
+            r"continue|continuing|progress\w*|taking)(?: forward| ahead| further| on|\b)|"
+            r"(?:will|would|can|could|are|were|have|has) not (?:be )?(?:selected|chosen|"
+            r"able to (?:offer|move|proceed|advance|continue))|"
+            r"(?:won|can|couldn)['’]t (?:be )?(?:moving|proceeding|advancing|continuing|"
+            r"able to (?:offer|move|proceed|advance|continue))|"
+            r"decided (?:not to|to (?:pursue|proceed|go|continue|close))(?! with your)|"
+            r"no longer (?:under consideration|being considered|moving|pursuing)|"
+            r"regret to (?:inform|let you know|advise|tell)|sorry to (?:inform|tell|let you know)|"
+            r"unfortunately,? (?:we|our|the|after|at this|your|you)\b|"
+            r"(?:have|has|had) not been (?:selected|shortlisted|successful)|"
+            r"(?:was|were|is|are) not (?:selected|successful|chosen|shortlisted)|"
+            r"(?:position|role|job|vacancy|opening|requisition) (?:has been|was|is|had been) "
+            r"(?:filled|closed|cancel+ed)|"
+            r"(?:unable|not able) to (?:offer|move forward|proceed|advance|extend|continue|invite)|"
+            r"(?:application|candidacy) (?:was|has been|is) (?:unsuccessful|declined|rejected)|"
+            r"will not be (?:moving|proceeding|advancing|continuing|considered)|"
+            r"(?:don['’]t|do not|doesn['’]t|does not|didn['’]t|did not) (?:currently )?"
+            r"(?:see|find|think) (?:an? |you as an? )?(?:ideal |good |strong |right |great |best )?"
+            r"(?:fit|match)|"
+            r"(?:not|n['’]t) (?:the|an?) (?:ideal |right |best |good )?(?:fit|match) (?:for|at)|"
+            r"this decision (?:is|was) (?:specific|not|based)|"
+            r"(?:not|n['’]t) the (?:decision|news|outcome|result) you (?:were|had been) hoping|"
+            r"unable to offer you",
             re.I,
         ),
     ),
@@ -273,9 +303,16 @@ def classify(subject: str, body: str) -> str:
     """confirmation, request, screening, interview, offer, or rejection; "" for unrelated mail."""
     text = f"{subject}\n{body[:6000]}"
     unconditional = _CONDITIONAL.sub("", text)
+    factual = _HYPOTHETICAL.sub("", text)
     for kind, pattern in _KINDS:
         # "we'll contact you if we need to schedule an interview" invites nobody
-        if pattern.search(unconditional if kind in {"interview", "screening", "request"} else text):
+        if kind == "rejection":
+            scope = factual
+        elif kind in {"interview", "screening", "request"}:
+            scope = unconditional
+        else:
+            scope = text
+        if pattern.search(scope):
             return kind
     return ""
 
@@ -351,6 +388,62 @@ def _named_roles(matches: list[tuple[str, str]], text: str) -> list[str]:
         f for f, role in named if not any(role != other and role in other for _, other in named)
     ]
     return longest or [folder for folder, _ in matches]
+
+
+def reclassify_records(root: Path, *, dry_run: bool = False) -> list[tuple[Path, str, str, str]]:
+    """Re-run classify() on saved records; rewrite any whose kind changed.
+
+    Returns (path, message_id, old_kind, new_kind). A record already acted on is left alone.
+    """
+    changed = []
+    for path in sorted((root / "private" / "intake-email").glob("*.md")):
+        text = path.read_text(encoding="utf-8")
+        old = re.search(r"(?m)^- Kind: (\S+)[ \t]*$", text)
+        message_id = re.search(r"(?m)^- Message-ID: (.+?)[ \t]*$", text)
+        if not old or not message_id or old.group(1) not in _ANSWER_KINDS | {"request"}:
+            continue
+        subject = text.split("\n", 1)[0].removeprefix("# ")
+        new = classify(subject, text.partition("## Email excerpt")[2])
+        if (
+            not new
+            or new == old.group(1)
+            or "- [x]" in text.lower()
+            and old.group(1) in _OPEN_KINDS
+        ):
+            continue
+        if new not in _ANSWER_KINDS:
+            continue
+        if not dry_run:
+            action = (
+                "- [ ] Review and complete the requested career follow-up"
+                if new in _OPEN_KINDS
+                else f"- [x] Nothing to do ({new})"
+            )
+            text = re.sub(r"(?m)^- Kind: \S+[ \t]*$", f"- Kind: {new}", text, count=1)
+            text = re.sub(
+                r"(?m)^- \[[ x]\] (?:Nothing to do \(\w+\)|Review and complete.*)$",
+                action,
+                text,
+                count=1,
+            )
+            path.write_text(text, encoding="utf-8")
+        changed.append((path, message_id.group(1), old.group(1), new))
+    return changed
+
+
+def relabel_changed(sr, conn, changed, prefix: str) -> int:
+    """Move each reclassified message from its old Career label to the new one."""
+    moved = 0
+    for _, message_id, old, new in changed:
+        source = f"{prefix}/{LABEL_NAMES[old]}"
+        if conn.select(f'"{source}"')[0] != "OK":
+            continue
+        status, data = conn.uid("search", None, "HEADER", "Message-ID", f'"{message_id}"')
+        for uid in sr.parse_int_uid_list(data) if status == "OK" else []:
+            sr.move_message(conn, uid, f"{prefix}/{LABEL_NAMES[new]}")
+            moved += 1
+        conn.expunge()
+    return moved
 
 
 def _record_path(root: Path, message_id: str) -> Path:
@@ -511,6 +604,29 @@ def save_alert(
         json.dump(record, stream, indent=1)
         stream.write("\n")
     return path
+
+
+def reclassify_saved(settings: dict, *, dry_run: bool = False, verbose: bool = True) -> int:
+    """Reclassify saved career records and, with [career].file_mail, move their Gmail labels."""
+    career = settings.get("career", {})
+    root = Path(str(career.get("repo_root") or "")).expanduser()
+    if not (root / "private").is_dir():
+        raise RuntimeError(f"Career repo is missing private/: {root}")
+    changed = reclassify_records(root, dry_run=dry_run)
+    for path, _, old, new in changed:
+        if verbose:
+            print(f"  {old} -> {new}: {path.name}")
+    if dry_run or not changed or not career.get("file_mail"):
+        return len(changed)
+    config_path = str(settings.get("email", {}).get("shock_relay_config") or "").strip()
+    sr = load_shock_relay(config_path)
+    config = sr.load_config(config_path)
+    sr.validate_imap(config)
+    with sr.open_imap_connection(config) as conn:
+        moved = relabel_changed(sr, conn, changed, str(career.get("label_prefix") or "Career"))
+    if verbose:
+        print(f"  Gmail messages relabelled: {moved}")
+    return len(changed)
 
 
 def fetch_actions(

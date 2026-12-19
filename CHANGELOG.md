@@ -1,5 +1,9 @@
 ## Unreleased
 
+- Add semantic search over the mail index: `intake mail embed` embeds each live message's subject, sender, summary and cleaned excerpt with a **local** Ollama model (default `bge-m3`, multilingual) into an embedded Qdrant store at `data/mailvec` (gitignored; no service to run), re-embedding only new or changed messages and dropping gone ones, and `intake mail semantic "<query>" [--queue Q]` ranks mail by meaning. Install the client with `pip install 'intake[semantic]'`. Settings live under `[mail_semantic]` (`model`, `ollama_url`, `path`); a non-local `ollama_url` is refused unless `allow_remote = true`, so mail text stays on the machine by default. The store is a rebuildable cache and nothing here touches the mailbox.
+- Airbnb trip mail (non-bulk mail from `airbnb.com`, configurable with `[email.triage] travel_domains`) is labelled `intake/travel` by triage and stays in the Inbox.
+- Reject wording such as "we don't see an ideal fit", "this decision is specific to this role", "not selected" and "unfortunately, we…" now classifies career mail as a rejection, ignoring hypothetical "if you are not selected" sentences; `intake career reclassify` re-runs this over saved records and moves their Gmail labels.
+
 - Career mail from an applied-to employer is recognised by its subject or sender, including its own domain and generic Workday subjects; more confirmation wordings count, and a conditional mention of an interview is no invitation.
 
 - The digest page re-renders its Markdown in the browser with the same vendored `marked` + DOMPurify pair the career UI uses (copied to `intake/static/vendor`, served from a fixed `/_vendor/` whitelist, no CDN); the server-rendered HTML stays as the no-script fallback.

@@ -215,3 +215,4 @@ Unlike `CHATHISTORY.md`, this file should keep only reusable lessons that should
   the test jobs by name and compare the PR head SHA with the commit you mean to merge.
 - Restart `intake-daemon` after changing mail code: it keeps the modules it loaded at start, so a fix in the checkout changes nothing until then.
 - Recognise career mail before inbox triage can file it as a notice or promotion; take employer names from the applications career already holds rather than a hand-kept domain list.
+- Career classification rules only reach mail that is re-read: `career fetch --refile` scans the Inbox, so mail already archived under a `Career/<Kind>` label keeps its old kind until `intake career reclassify` re-runs the rules over the saved records. Strip hypothetical sentences ("if you are not selected…") before matching rejection wording, or confirmations that explain what may happen later become rejections.

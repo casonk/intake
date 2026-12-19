@@ -2,6 +2,8 @@
 
 from datetime import date
 
+import pytest
+
 from intake.job_search_mail import CareerMessage, _employer_for_sender, _is_actionable, save_action
 
 # The default Gmail label prefix; composed with the folder so no path-like literal appears.
@@ -118,6 +120,72 @@ def test_kinds_and_codes():
         verification_code("Security code for your application to Latitude AI", body) == "ndHyXxiC"
     )
     assert verification_code("Thank you for applying", body) == ""
+
+
+@pytest.mark.parametrize(
+    "subject,body",
+    [
+        (
+            "Update on your application",
+            "Thank you for your interest. We will not be moving forward.",
+        ),
+        (
+            "Your application",
+            "Thank you for applying. Unfortunately, we have decided to pursue other candidates.",
+        ),
+        (
+            "Application status",
+            "We regret to let you know that you were not selected for this role.",
+        ),
+        (
+            "Your application to Acme",
+            "Thanks for applying. After careful review, we're moving forward with other applicants.",
+        ),
+        (
+            "Re: Software Engineer",
+            "We received your application, but the position has been filled.",
+        ),
+        (
+            "Thank you for your interest in Acme",
+            "We are unable to offer you an interview at this time.",
+        ),
+        ("Application update", "Your application was unsuccessful. We won't be proceeding."),
+        ("Update", "Thank you for applying. We have chosen to go with another candidate."),
+        (
+            "Update",
+            "Thank you for your interest. Your application has not been selected to advance.",
+        ),
+        (
+            "Thank you for applying to Lambda",
+            "Thank you for submitting an application. While we don't see an ideal fit for the "
+            "position at this time, this decision is specific to this role. We know this wasn’t "
+            "the decision you were hoping to receive.",
+        ),
+    ],
+)
+def test_rejections_win_over_confirmation_wording(subject, body):
+    from intake.job_search_mail import classify
+
+    assert classify(subject, body) == "rejection"
+
+
+def test_hypothetical_rejection_wording_is_not_a_rejection():
+    from intake.job_search_mail import classify
+
+    body = (
+        "Thank you for applying. If your background is not a good match at this time, we'll let "
+        "you know. If you are not selected for this position, keep an eye on our jobs page."
+    )
+    assert classify("Thank you for applying to Acme", body) == "confirmation"
+
+
+def test_offer_and_interview_are_not_rejections():
+    from intake.job_search_mail import classify
+
+    assert (
+        classify("Offer", "We are pleased to offer you the role. We wish you the best.") == "offer"
+    )
+    assert classify("Next steps", "We'd like to schedule an interview with you.") == "interview"
 
 
 def test_codes_go_to_career_owner_only_and_records_carry_their_kind(tmp_path):
