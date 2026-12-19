@@ -341,3 +341,12 @@ reports_dir = "reports"
 #   "janesample@gmail.com",
 #   "sample, jane",
 # ]
+
+# [mail_semantic]
+# # Search the mail index by meaning: intake mail embed, then intake mail semantic "trip payment".
+# # Needs: pip install 'intake[semantic]' and a local embedding model (ollama pull bge-m3).
+# # Vectors live in an embedded Qdrant store under data/ (gitignored); mail text goes only to the
+# # local Ollama below, and a non-local ollama_url is refused unless allow_remote = true.
+# model = "bge-m3"
+# ollama_url = "http://localhost:11434"
+# path = "data/mailvec"

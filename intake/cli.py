@@ -3270,6 +3270,10 @@ def _cmd_career(args: argparse.Namespace, settings: dict) -> None:
     if args.career_command == "fetch":
         saved = fetch_actions(settings, dry_run=args.dry_run, refile=getattr(args, "refile", False))
         print(f"Career follow-ups saved: {len(saved)}")
+    elif args.career_command == "reclassify":
+        from intake.job_search_mail import reclassify_saved
+
+        print(f"Career records reclassified: {reclassify_saved(settings, dry_run=args.dry_run)}")
     elif args.career_command == "list":
         root = Path(settings.get("career", {}).get("repo_root") or "")
         if not root.is_dir():
@@ -3336,6 +3340,41 @@ def _cmd_mail(args: argparse.Namespace, settings: dict) -> None:
                     f"{row['sender'][:34]:<34} {row['subject'][:70]}"
                 )
             print(f"\n{len(rows)} result(s)")
+        elif args.mail_command in {"embed", "semantic"}:
+            from intake import semantic  # noqa: PLC0415
+
+            try:
+                cfg = semantic.config_from(settings, _mail_index_path(settings))
+                if args.mail_command == "embed":
+                    done = semantic.embed_index(
+                        conn,
+                        cfg,
+                        limit=args.limit,
+                        progress=lambda n, total: print(f"\r  embedded {n}/{total}", end=""),
+                    )
+                    print(
+                        f"\nSemantic index ({cfg.model}): {done.embedded} embedded, "
+                        f"{done.unchanged} unchanged, {done.removed} removed"
+                    )
+                else:
+                    hits = semantic.search(
+                        conn,
+                        cfg,
+                        args.query,
+                        limit=args.limit,
+                        queue=args.queue,
+                        live_only=args.live_only,
+                    )
+                    for hit in hits:
+                        row = hit.row
+                        print(
+                            f"{hit.score:.3f}  {(row['sent_at'] or '')[:10]}  "
+                            f"{mailindex.row_queue(row):<9} {row['sender'][:30]:<30} "
+                            f"{row['subject'][:60]}" + ("  [gone]" if row["gone"] else "")
+                        )
+                    print(f"\n{len(hits)} result(s)")
+            except semantic.SemanticError as exc:
+                raise SystemExit(str(exc)) from exc
         elif args.mail_command == "stats":
             for queue, n in mailindex.queue_counts(conn).items():
                 print(
@@ -5030,6 +5069,19 @@ def main() -> None:
     p_mail_search.add_argument("--queue", help="needs, promos, notices, receipts, archive, ...")
     p_mail_search.add_argument("--limit", type=int, default=25)
     p_mail_sub.add_parser("stats", help="Message counts per review queue")
+    p_mail_embed = p_mail_sub.add_parser(
+        "embed", help="Embed new/changed indexed mail with a local model (semantic search)"
+    )
+    p_mail_embed.add_argument("--limit", type=int, default=None, help="Max messages this run")
+    p_mail_semantic = p_mail_sub.add_parser(
+        "semantic", help="Search the indexed mail by meaning (needs 'mail embed' first)"
+    )
+    p_mail_semantic.add_argument("query")
+    p_mail_semantic.add_argument("--queue", help="needs, promos, notices, receipts, archive, ...")
+    p_mail_semantic.add_argument("--limit", type=int, default=10)
+    p_mail_semantic.add_argument(
+        "--live-only", action="store_true", help="Skip mail that has left the mailbox"
+    )
 
     # promotions digest
     p_promos = sub.add_parser(
@@ -5068,6 +5120,10 @@ def main() -> None:
         action="store_true",
         help="also label messages saved earlier ([career].file_mail)",
     )
+    p_career_reclassify = p_career_sub.add_parser(
+        "reclassify", help="Re-run classification on saved career records and relabel their mail"
+    )
+    p_career_reclassify.add_argument("--dry-run", action="store_true")
     p_career_sub.add_parser("list", help="List saved career follow-ups")
 
     args = parser.parse_args()

@@ -89,6 +89,26 @@ def test_keeps_anything_that_could_need_a_human(sender, subject, extra):
 
 
 @pytest.mark.parametrize(
+    "subject",
+    [
+        "Kamoshika Japan is requesting money",
+        "Reservation reminder - December 26, 2026",
+        "RE: Reservation for Queen Room, Dec 26 – 28",
+    ],
+)
+def test_airbnb_trip_mail_is_labelled_and_stays_in_the_inbox(subject):
+    decision = decide("Airbnb <automated@airbnb.com>", subject)
+    assert (decision.kind, decision.label) == ("travel", "intake/travel")
+
+
+def test_airbnb_marketing_is_still_a_promo():
+    decision = decide(
+        "Airbnb <hello@airbnb.com>", "Where to next?", List_Unsubscribe="<mailto:u@x>"
+    )
+    assert decision.kind == "promo"
+
+
+@pytest.mark.parametrize(
     ("sender", "subject"),
     [
         ("noreply@workday.com", "Your application has been received"),

@@ -29,6 +29,10 @@ dev = [
 ai = [
     "openai>=1.0",
 ]
+semantic = [
+    # Local, embedded vector store for 'intake mail embed' / 'intake mail semantic'.
+    "qdrant-client>=1.9",
+]
 secrets = [
     # Install auto-pass from the portfolio sibling repo:
     #   pip install -e ../auto-pass

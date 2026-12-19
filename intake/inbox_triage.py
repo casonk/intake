@@ -11,6 +11,7 @@ kind      what it is                                             action
 notify    portfolio-generated mail (digests, job/torrent alerts)  move to notify label
 promo     bulk mail: List-Unsubscribe / List-Id / Precedence      move to promo label
 notice    automated no-reply mail with no bulk headers            move to notice label
+travel    mail from trip senders (Airbnb)                         label, stay in the Inbox
 keep      anything that looks transactional, a security or        stay in the Inbox
           billing alert, or comes from a person
 ========  =====================================================  ======================
@@ -41,7 +42,10 @@ DEFAULT_LABELS = {
     "promo": "intake/promos",
     "notice": "intake/notices",
     "note": "intake/notes",
+    "travel": "intake/travel",
 }
+# Senders whose mail is about a trip: labelled, never moved out of the Inbox.
+DEFAULT_TRAVEL_DOMAINS = frozenset({"airbnb.com"})
 
 # Subjects that keep a message in the Inbox *even when it carries bulk headers*: money moving,
 # security, deadlines, and a real transaction (an order, a booking, a delivery).  A receipt or a
@@ -178,7 +182,7 @@ REFINABLE_REASONS = frozenset({REASON_PERSON, REASON_SOFT_SUBJECT})
 
 @dataclass(frozen=True)
 class Decision:
-    kind: str  # notify | promo | notice | keep
+    kind: str  # notify | promo | notice | travel | keep
     reason: str
     label: str | None = None
 
@@ -212,6 +216,7 @@ def classify_headers(
     now: datetime | None = None,
     notice_subject_res: tuple[str, ...] = DEFAULT_NOTICE_SUBJECT_RES,
     file_notes: bool = True,
+    travel_domains: frozenset[str] = DEFAULT_TRAVEL_DOMAINS,
 ) -> Decision:
     """Decide what to do with one message from its headers (``headers.get(name)``)."""
     labels = {**DEFAULT_LABELS, **(labels or {})}
@@ -236,6 +241,11 @@ def classify_headers(
         return Decision("keep", REASON_SELF_NOTE)
     if CAREER_KEEP_SUBJECT_RE.search(subject):
         return Decision("keep", "career application or interview subject")
+    domain = sender.rpartition("@")[2]
+    if not is_bulk(headers) and any(
+        domain == d or domain.endswith(f".{d}") for d in travel_domains
+    ):
+        return Decision("travel", "trip mail: labelled, kept in the Inbox", labels["travel"])
     if any(re.search(pattern, subject, re.IGNORECASE) for pattern in notice_subject_res):
         return Decision("notice", "informational subject", labels["notice"])
     if HARD_KEEP_SUBJECT_RE.search(subject):
@@ -352,6 +362,9 @@ def run_triage(
     self_re = str(cfg.get("self_subject_regex") or DEFAULT_SELF_SUBJECT_RE)
     notice_res = (*DEFAULT_NOTICE_SUBJECT_RES, *map(str, cfg.get("notice_subject_regexes", [])))
     file_notes = bool(cfg.get("file_notes", True))
+    travel = frozenset(
+        str(d).lower() for d in cfg.get("travel_domains", DEFAULT_TRAVEL_DOMAINS) if str(d).strip()
+    )
     llm_ok = [bool(cfg.get("llm", False))]
     verdicts = _load_verdicts(state_path)
     verdicts_dirty = False
@@ -394,6 +407,7 @@ def run_triage(
                 self_subject_re=self_re,
                 notice_subject_res=notice_res,
                 file_notes=file_notes,
+                travel_domains=travel,
             )
             sender = parseaddr(str(msg.get("From", "")))[1]
             subject = sr.decode_mime_header(msg.get("Subject"))
@@ -432,7 +446,10 @@ def run_triage(
                 log.info(line)
             if dry_run or decision.kind == "keep":
                 continue
-            if decision.label:
+            if decision.kind == "travel":  # label only: copy, never delete from the Inbox
+                conn.create(decision.label)
+                conn.uid("copy", str(uid), decision.label)
+            elif decision.label:
                 moved = move_message_without_marking_read(
                     sr, conn, uid, source_mailbox=mailbox, processed_label=decision.label
                 )
