@@ -1,0 +1,69 @@
+"""One query over mail and OCR: merged ranking, source filter, gone mail, missing stores."""
+
+from __future__ import annotations
+
+import pytest
+
+pytest.importorskip("qdrant_client")
+
+from intake import mailindex, semantic, semantic_all, semantic_ocr  # noqa: E402
+from intake.db import init_db  # noqa: E402
+
+TOPICS = ("milk", "printer", "tuition")
+
+
+def fake_embed(texts, cfg):
+    return [[float(t.lower().count(w)) + 0.01 for w in TOPICS] for t in texts]
+
+
+@pytest.fixture()
+def env(tmp_path, monkeypatch):
+    monkeypatch.setattr(semantic, "embed", fake_embed)
+    monkeypatch.setattr(semantic_ocr, "embed", fake_embed)
+    ocr = init_db(tmp_path / "intake.db")
+    ocr.execute(
+        "INSERT INTO letters (filename, scan_date, sender, subject, category, receipt_dir, "
+        "raw_text, processed_at) VALUES (?,?,?,?,?,?,?,?)",
+        ("l.jpg", "2026-01-04", "Registrar", "Balance due", "letters/general", "r",
+         "tuition tuition overdue", "2026-01-04T00:00:00"),
+    )  # fmt: skip
+    ocr.commit()
+    mail = mailindex.connect(tmp_path / "mail.db")
+    mail.execute(
+        "INSERT INTO messages (gm_msgid, uid, sender, subject, sent_at, excerpt, gone, first_indexed_at, "
+        "updated_at) VALUES ('1',1,'bursar@x.edu','Tuition reminder','2026-02-01',"
+        "'tuition tuition due now',1,'2026-02-01','2026-02-01')"
+    )
+    mail.execute(
+        "INSERT INTO messages (gm_msgid, uid, sender, subject, sent_at, excerpt, gone, first_indexed_at, "
+        "updated_at) VALUES ('2',2,'shop@x.com','Milk sale','2026-02-02',"
+        "'milk milk milk',0,'2026-02-02','2026-02-02')"
+    )
+    mail.commit()
+    cfg = semantic.SemanticConfig(path=tmp_path / "vec")
+    return mail, ocr, cfg
+
+
+def test_merges_both_sources_by_score_and_keeps_gone_mail_evidence(env):
+    mail, ocr, cfg = env
+    semantic.embed_index(mail, cfg)
+    semantic_ocr.embed_ocr(ocr, cfg)
+    found = semantic_all.search_all(mail, ocr, cfg, "tuition", limit=5)
+    assert {r.source for r in found.results} >= {"mail", "letters"}
+    assert found.results == sorted(found.results, key=lambda r: r.score, reverse=True)
+    gone = next(r for r in found.results if r.source == "mail" and r.gone)
+    assert "tuition" in gone.excerpt  # the stored evidence survives the message leaving
+    live = semantic_all.search_all(mail, ocr, cfg, "tuition", sources=("mail",), live_only=True)
+    assert not any(r.gone for r in live.results)
+
+
+def test_an_unembedded_store_is_skipped_but_both_missing_is_an_error(env):
+    mail, ocr, cfg = env
+    semantic.embed_index(mail, cfg)
+    found = semantic_all.search_all(mail, ocr, cfg, "tuition")
+    assert "ocr" in found.skipped and found.results
+    other = semantic.SemanticConfig(path=cfg.path.parent / "empty")
+    with pytest.raises(semantic.SemanticError):
+        semantic_all.search_all(mail, ocr, other, "tuition")
+    with pytest.raises(semantic.SemanticError, match="source"):
+        semantic_all.search_all(mail, ocr, cfg, "x", sources=("mms",))

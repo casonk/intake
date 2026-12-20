@@ -1,0 +1,95 @@
+"""One semantic query over indexed mail and OCR'd scans, merged by similarity.
+
+Both stores use the same local model and cosine distance, so scores are comparable. A store that
+has not been embedded yet is skipped and reported, not treated as an error.
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from dataclasses import dataclass, field
+
+from intake import mailindex, semantic, semantic_ocr
+from intake.semantic import SemanticConfig, SemanticError
+
+SOURCES = ("mail", "ocr")
+
+
+@dataclass
+class Result:
+    source: str  # "mail" or the OCR kind ("receipts", "letters", "documents")
+    score: float
+    date: str
+    label: str
+    where: str  # queue for mail, filename for scans
+    gone: bool = False
+    excerpt: str = ""
+
+
+@dataclass
+class Combined:
+    results: list[Result] = field(default_factory=list)
+    skipped: dict[str, str] = field(default_factory=dict)
+
+
+def snippet(text: str, width: int = 240) -> str:
+    """The first *width* characters of *text* on one line, ellipsized."""
+    flat = re.sub(r"\s+", " ", text or "").strip()
+    return flat if len(flat) <= width else flat[: width - 1].rstrip() + "…"
+
+
+def search_all(
+    mail_conn: sqlite3.Connection,
+    ocr_conn: sqlite3.Connection,
+    cfg: SemanticConfig,
+    query: str,
+    *,
+    limit: int = 10,
+    sources: tuple[str, ...] = SOURCES,
+    live_only: bool = False,
+) -> Combined:
+    """The *limit* best matches across the chosen *sources*, best first."""
+    for source in sources:
+        if source not in SOURCES:
+            raise SemanticError(f"source must be one of {', '.join(SOURCES)}")
+    out = Combined()
+    if "mail" in sources:
+        try:
+            for hit in semantic.search(mail_conn, cfg, query, limit=limit, live_only=live_only):
+                row = hit.row
+                out.results.append(
+                    Result(
+                        "mail",
+                        hit.score,
+                        (row["sent_at"] or "")[:10],
+                        f"{row['sender'][:30]} | {row['subject']}",
+                        mailindex.row_queue(row),
+                        bool(row["gone"]),
+                        snippet(row["excerpt"]),
+                    )
+                )
+        except SemanticError as exc:
+            out.skipped["mail"] = str(exc)
+    if "ocr" in sources:
+        try:
+            for hit in semantic_ocr.search_ocr(ocr_conn, cfg, query, limit=limit):
+                row = hit.row
+                out.results.append(
+                    Result(
+                        hit.kind,
+                        hit.score,
+                        (row["date"] or "")[:10],
+                        semantic_ocr.label_of(hit.kind, row),
+                        row["filename"],
+                        False,
+                        snippet(row["raw_text"]),
+                    )
+                )
+        except SemanticError as exc:
+            out.skipped["ocr"] = str(exc)
+    if len(out.skipped) == len(sources):
+        raise SemanticError("; ".join(out.skipped.values()))
+    out.results.sort(key=lambda r: r.score, reverse=True)
+    del out.results[limit:]
+    return out

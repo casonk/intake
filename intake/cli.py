@@ -3264,6 +3264,45 @@ def _cmd_email_triage(args: argparse.Namespace, settings: dict, conn) -> None:
     )
 
 
+def _cmd_ocr(args: argparse.Namespace, settings: dict) -> None:
+    """Embed and search the OCR text already stored in the receipts database (local model)."""
+    from intake import semantic, semantic_all, semantic_ocr  # noqa: PLC0415
+    from intake.db import init_db  # noqa: PLC0415
+
+    conn = init_db(Path(settings.get("db_path") or _DEFAULT_DB))
+    try:
+        cfg = semantic.config_from(settings, _mail_index_path(settings))
+        if args.ocr_command == "embed":
+            done = semantic_ocr.embed_ocr(
+                conn,
+                cfg,
+                kinds=tuple(args.kind or semantic_ocr.KINDS),
+                limit=args.limit,
+                progress=lambda n, c: print(f"\r  {n} row(s), {c} chunk(s)", end="", flush=True),
+            )
+            print(
+                f"\nOCR semantic index ({cfg.model}): {done.embedded} row(s) embedded, "
+                f"{done.chunks} chunk(s), {done.unchanged} unchanged, "
+                f"{done.removed} vector(s) removed"
+            )
+        else:
+            hits = semantic_ocr.search_ocr(conn, cfg, args.query, limit=args.limit, kind=args.kind)
+            for hit in hits:
+                row = hit.row
+                label = semantic_ocr.label_of(hit.kind, row)
+                print(
+                    f"{hit.score:.3f}  {hit.kind[:-1]:<8} {row['date'][:10]}  "
+                    f"{label[:50]:<50} {row['filename']}"
+                )
+                if args.excerpt and row["raw_text"]:
+                    print(f"        {semantic_all.snippet(row['raw_text'])}")
+            print(f"\n{len(hits)} result(s)")
+    except semantic.SemanticError as exc:
+        raise SystemExit(str(exc)) from exc
+    finally:
+        conn.close()
+
+
 def _cmd_career(args: argparse.Namespace, settings: dict) -> None:
     from intake.job_search_mail import fetch_actions
 
@@ -3280,6 +3319,42 @@ def _cmd_career(args: argparse.Namespace, settings: dict) -> None:
             raise SystemExit("Set [career].repo_root in config/settings.toml")
         for path in sorted((root / "private" / "intake-email").glob("*.md")):
             print(path)
+
+
+def _cmd_search(args: argparse.Namespace, settings: dict) -> None:
+    """One semantic query over indexed mail and OCR'd scans (local model, read-only)."""
+    from intake import mailindex, semantic, semantic_all  # noqa: PLC0415
+    from intake.db import init_db  # noqa: PLC0415
+
+    sources = tuple(args.source or semantic_all.SOURCES)
+    mail_conn = mailindex.connect(_mail_index_path(settings))
+    ocr_conn = init_db(Path(settings.get("db_path") or _DEFAULT_DB))
+    try:
+        cfg = semantic.config_from(settings, _mail_index_path(settings))
+        found = semantic_all.search_all(
+            mail_conn,
+            ocr_conn,
+            cfg,
+            args.query,
+            limit=args.limit,
+            sources=sources,
+            live_only=args.live_only,
+        )
+    except semantic.SemanticError as exc:
+        raise SystemExit(str(exc)) from exc
+    finally:
+        mail_conn.close()
+        ocr_conn.close()
+    for res in found.results:
+        print(
+            f"{res.score:.3f}  {res.source[:-1] if res.source != 'mail' else 'mail':<8} "
+            f"{res.date:<10}  {res.label[:70]:<70} {res.where}" + ("  [gone]" if res.gone else "")
+        )
+        if args.excerpt and res.excerpt:
+            print(f"        {res.excerpt}")
+    for source, reason in found.skipped.items():
+        print(f"(skipped {source}: {reason})")
+    print(f"\n{len(found.results)} result(s)")
 
 
 def _mail_index_path(settings: dict) -> Path:
@@ -3341,7 +3416,10 @@ def _cmd_mail(args: argparse.Namespace, settings: dict) -> None:
                 )
             print(f"\n{len(rows)} result(s)")
         elif args.mail_command in {"embed", "semantic"}:
-            from intake import semantic  # noqa: PLC0415
+            from intake import (
+                semantic,  # noqa: PLC0415
+                semantic_all,  # noqa: PLC0415
+            )
 
             try:
                 cfg = semantic.config_from(settings, _mail_index_path(settings))
@@ -3393,6 +3471,8 @@ def _cmd_mail(args: argparse.Namespace, settings: dict) -> None:
                             f"{mailindex.row_queue(row):<9} {row['sender'][:30]:<30} "
                             f"{row['subject'][:60]}" + ("  [gone]" if row["gone"] else "")
                         )
+                        if args.excerpt and row["excerpt"]:
+                            print(f"        {semantic_all.snippet(row['excerpt'])}")
                     print(f"\n{len(hits)} result(s)")
             except semantic.SemanticError as exc:
                 raise SystemExit(str(exc)) from exc
@@ -5108,6 +5188,43 @@ def main() -> None:
     p_mail_semantic.add_argument(
         "--live-only", action="store_true", help="Skip mail that has left the mailbox"
     )
+    p_mail_semantic.add_argument(
+        "--excerpt", action="store_true", help="Show the stored excerpt under each hit"
+    )
+
+    # semantic search over OCR text
+    p_ocr = sub.add_parser("ocr", help="Semantic search over OCR'd receipts, letters and documents")
+    p_ocr_sub = p_ocr.add_subparsers(dest="ocr_command", required=True)
+    p_ocr_embed = p_ocr_sub.add_parser(
+        "embed", help="Embed new/changed OCR text with a local model (reads data/intake.db only)"
+    )
+    p_ocr_embed.add_argument(
+        "--kind", action="append", choices=("receipts", "letters", "documents"), help="Repeatable"
+    )
+    p_ocr_embed.add_argument("--limit", type=int, default=None, help="Max rows this run")
+    p_ocr_semantic = p_ocr_sub.add_parser("semantic", help="Search OCR text by meaning")
+    p_ocr_semantic.add_argument("query")
+    p_ocr_semantic.add_argument("--kind", choices=("receipts", "letters", "documents"))
+    p_ocr_semantic.add_argument("--limit", type=int, default=10)
+    p_ocr_semantic.add_argument(
+        "--excerpt", action="store_true", help="Show the start of the OCR text under each hit"
+    )
+
+    # one semantic query over mail and OCR together
+    p_search = sub.add_parser(
+        "search", help="Semantic search over mail and OCR'd scans together (local model)"
+    )
+    p_search.add_argument("query")
+    p_search.add_argument(
+        "--source", action="append", choices=("mail", "ocr"), help="Repeatable; default both"
+    )
+    p_search.add_argument("--limit", type=int, default=10)
+    p_search.add_argument(
+        "--live-only", action="store_true", help="Skip mail that has left the mailbox"
+    )
+    p_search.add_argument(
+        "--excerpt", action="store_true", help="Show the stored text under each hit"
+    )
 
     # promotions digest
     p_promos = sub.add_parser(
@@ -5220,6 +5337,10 @@ def main() -> None:
         _cmd_email(args, settings)
     elif args.command == "career":
         _cmd_career(args, settings)
+    elif args.command == "ocr":
+        _cmd_ocr(args, settings)
+    elif args.command == "search":
+        _cmd_search(args, settings)
     elif args.command == "daemon":
         _cmd_daemon(args, settings)
 
