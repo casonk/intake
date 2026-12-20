@@ -164,6 +164,16 @@ class CachedBodies:
         if self._mailbox is not None:
             self._mailbox.close()
 
+    def restore(self, row: sqlite3.Row) -> str | None:
+        """The full body re-read from the mailbox, kept in place of a condensed copy."""
+        from intake import mailindex  # noqa: PLC0415
+
+        body = self._mailbox.get(row) if self._mailbox is not None else None
+        if body is not None:
+            mailindex.store_body(self._conn, row["gm_msgid"], body)
+            self._conn.commit()
+        return body
+
     def get(self, row: sqlite3.Row) -> str | None:
         from intake import mailindex  # noqa: PLC0415
 

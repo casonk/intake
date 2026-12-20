@@ -43,17 +43,21 @@ def snippet(text: str, width: int = 240) -> str:
     return flat if len(flat) <= width else flat[: width - 1].rstrip() + "…"
 
 
-def scan_url(row, *, base_url: str | None, root_path: str) -> str:
-    """The File Browser link of a scan, from its stored location (no mount is needed)."""
+def scan_relative(row) -> PurePosixPath | None:
+    """Where a scan sits under the receipt root, from its stored location."""
     folder = str(row["receipt_dir"] or "").strip().strip("/")
     name = str(row["filename"] or "")
     if not folder or not name:
+        return None
+    path = PurePosixPath(folder)
+    return path if path.suffix and is_supported_receipt(folder) else path / name
+
+
+def scan_url(row, *, base_url: str | None, root_path: str) -> str:
+    """The File Browser link of a scan, from its stored location (no mount is needed)."""
+    relative = scan_relative(row)
+    if relative is None:
         return ""
-    relative = (
-        PurePosixPath(folder)
-        if PurePosixPath(folder).suffix and is_supported_receipt(folder)
-        else PurePosixPath(folder) / name
-    )
     return file_links.filebrowser_uri(relative, base_url=base_url, root_path=root_path) or ""
 
 
