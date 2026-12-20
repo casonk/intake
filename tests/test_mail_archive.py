@@ -50,7 +50,9 @@ def test_policy_defaults_and_validation():
     ):
         with pytest.raises(mail_archive.ArchiveError):
             mail_archive.policy_from({"mail_archive": bad})
-    assert mail_archive.policy_from({"mail_archive": {"delete": "yes"}}).delete is False  # only true
+    assert (
+        mail_archive.policy_from({"mail_archive": {"delete": "yes"}}).delete is False
+    )  # only true
 
 
 def test_a_plan_changes_nothing_and_applying_compresses_by_age_losslessly(conn):
@@ -87,14 +89,19 @@ def test_deletion_happens_in_stages_by_age(conn):
     stage = {r["gm_msgid"]: r["archive_stage"] for r in conn.execute("SELECT * FROM messages")}
     assert stage == {"new": 0, "mid": 0, "old": 0, "y6": 1, "y11": 2, "y16": 3}  # y26 is gone
     assert mailindex.get_body(conn, "y6") is None and mailindex.get_body(conn, "old") == TEXT
-    row = conn.execute("SELECT excerpt, summary, subject FROM messages WHERE gm_msgid='y11'").fetchone()
+    row = conn.execute(
+        "SELECT excerpt, summary, subject FROM messages WHERE gm_msgid='y11'"
+    ).fetchone()
     assert (row["excerpt"], row["summary"], row["subject"]) == ("", "", "s y11")  # header stays
     keep = conn.execute("SELECT excerpt FROM messages WHERE gm_msgid='y6'").fetchone()
     assert keep["excerpt"] == "excerpt"  # stage 1 removes only the body
     assert sorted(removed) == ["y16", "y26"]  # vectors go at stage 3, and with the record at 4
     assert conn.execute("SELECT gm_msgid FROM tombstones").fetchone()[0] == "y26"
     assert conn.execute("SELECT COUNT(*) FROM messages WHERE gm_msgid='y26'").fetchone()[0] == 0
-    assert mail_archive.run(conn, policy, apply=True, now=NOW, delete_vectors=removed.extend).stages == {}
+    assert (
+        mail_archive.run(conn, policy, apply=True, now=NOW, delete_vectors=removed.extend).stages
+        == {}
+    )
 
 
 def test_the_vector_stage_waits_when_there_is_no_vector_store(conn):
@@ -157,12 +164,16 @@ def test_an_older_database_is_upgraded_in_place(tmp_path):
     assert mailindex.get_body(conn, "2") == "more"
 
 
-def test_vectors_are_deleted_at_their_stage_and_archived_text_is_not_re_embedded(tmp_path, monkeypatch):
+def test_vectors_are_deleted_at_their_stage_and_archived_text_is_not_re_embedded(
+    tmp_path, monkeypatch
+):
     pytest.importorskip("qdrant_client")
     from intake import semantic
 
     monkeypatch.setattr(
-        semantic, "embed", lambda texts, cfg: [[float(t.lower().count("milk")) + 0.1, 1.0] for t in texts]
+        semantic,
+        "embed",
+        lambda texts, cfg: [[float(t.lower().count("milk")) + 0.1, 1.0] for t in texts],
     )
     conn = mailindex.connect(tmp_path / "m.db")
     for msgid in ("a", "b"):

@@ -10,7 +10,7 @@ each stage removing one more layer and keeping the rest::
     stage 1 (first age, default 5 years)   the full body
     stage 2 (10 years)                     the saved excerpt and summary
     stage 3 (15 years)                     the search vectors (no longer found by meaning)
-    stage 4 (25 years)                     the index record (a tombstone keeps sync from re-adding it)
+    stage 4 (25 years)                     the index record (a tombstone stops sync re-adding it)
 
 The mailbox is never touched. A run only plans unless ``apply`` is set.
 """
@@ -116,7 +116,7 @@ def run(
     now: datetime | None = None,
     delete_vectors: Callable[[list[str]], object] | None = None,
 ) -> Report:
-    """Compress what is old enough and, if allowed, delete the next stage; plan only unless *apply*."""
+    """Compress what is old enough and, if allowed, delete the next stage (plan unless *apply*)."""
     now = now or datetime.now(UTC)
     report = Report(applied=apply)
     rank = {name: n for n, name in enumerate(mailindex.CODECS)}
@@ -180,10 +180,10 @@ def _delete_stages(conn, policy, report, now, apply, delete_vectors) -> None:
             chunk = ids[chunk_start : chunk_start + 500]
             marks = ",".join("?" * len(chunk))
             if stage == 1:
-                conn.execute(f"DELETE FROM bodies WHERE gm_msgid IN ({marks})", chunk)  # noqa: S608
+                conn.execute(f"DELETE FROM bodies WHERE gm_msgid IN ({marks})", chunk)
             elif stage == 2:
                 conn.execute(
-                    f"UPDATE messages SET excerpt='', summary='' WHERE gm_msgid IN ({marks})",  # noqa: S608
+                    f"UPDATE messages SET excerpt='', summary='' WHERE gm_msgid IN ({marks})",
                     chunk,
                 )
             elif stage == 4:
@@ -192,11 +192,11 @@ def _delete_stages(conn, policy, report, now, apply, delete_vectors) -> None:
                     "VALUES (?, ?, ?)",
                     [(g, uid_of[g], now.isoformat(timespec="seconds")) for g in chunk],
                 )
-                conn.execute(f"DELETE FROM bodies WHERE gm_msgid IN ({marks})", chunk)  # noqa: S608
-                conn.execute(f"DELETE FROM messages WHERE gm_msgid IN ({marks})", chunk)  # noqa: S608
+                conn.execute(f"DELETE FROM bodies WHERE gm_msgid IN ({marks})", chunk)
+                conn.execute(f"DELETE FROM messages WHERE gm_msgid IN ({marks})", chunk)
             if stage != 4:
                 conn.execute(
-                    f"UPDATE messages SET archive_stage=? WHERE gm_msgid IN ({marks})",  # noqa: S608
+                    f"UPDATE messages SET archive_stage=? WHERE gm_msgid IN ({marks})",
                     [stage, *chunk],
                 )
 

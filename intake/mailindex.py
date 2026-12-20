@@ -151,10 +151,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
         "messages": (("archive_stage", "INTEGER NOT NULL DEFAULT 0"),),
     }
     for table, columns in wanted.items():
-        have = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}  # noqa: S608
+        have = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
         for name, decl in columns:
             if name not in have:
-                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")  # noqa: S608
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
     conn.commit()
 
 
@@ -416,7 +416,7 @@ def fts_query(text: str) -> str:
 def _has_label(names: tuple[str, ...], *, negate: bool = False) -> tuple[str, list[str]]:
     """SQL (and params) for 'carries any of these labels', matched exactly via json_each."""
     marks = ",".join("?" for _ in names)
-    sql = f"EXISTS (SELECT 1 FROM json_each(messages.labels) WHERE lower(value) IN ({marks}))"  # noqa: S608
+    sql = f"EXISTS (SELECT 1 FROM json_each(messages.labels) WHERE lower(value) IN ({marks}))"
     return (f"NOT {sql}" if negate else sql), [n.lower() for n in names]
 
 
@@ -487,7 +487,7 @@ def list_messages(
     if unread_only:
         where.append("messages.unread = 1")
     return conn.execute(
-        f"SELECT {_LIST_COLUMNS} FROM messages {join} WHERE {' AND '.join(where)} "  # noqa: S608
+        f"SELECT {_LIST_COLUMNS} FROM messages {join} WHERE {' AND '.join(where)} "
         "ORDER BY messages.sent_at DESC, messages.uid DESC LIMIT ? OFFSET ?",
         [*params, limit, offset],
     ).fetchall()
@@ -499,7 +499,7 @@ def queue_counts(conn: sqlite3.Connection) -> dict[str, dict[str, int]]:
     for queue in QUEUES:
         sql, params = queue_sql(queue)
         row = conn.execute(
-            f"SELECT COUNT(*) AS total, COALESCE(SUM(unread), 0) AS unread FROM messages "  # noqa: S608
+            f"SELECT COUNT(*) AS total, COALESCE(SUM(unread), 0) AS unread FROM messages "
             f"WHERE gone = 0 AND ({sql})",
             params,
         ).fetchone()
