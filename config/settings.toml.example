@@ -345,6 +345,7 @@ reports_dir = "reports"
 # [mail_semantic]
 # # Search the mail index by meaning: intake mail embed, then intake mail semantic "trip payment".
 # # OCR'd receipts, letters and documents use the same store: intake ocr embed, intake ocr semantic "...".
+# # intake search "..." queries mail and OCR together.
 # # Needs: pip install 'intake[semantic]' and a local embedding model (ollama pull bge-m3).
 # # Vectors live in an embedded Qdrant store under data/ (gitignored); mail text goes only to the
 # # local Ollama below, and a non-local ollama_url is refused unless allow_remote = true.
