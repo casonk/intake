@@ -84,14 +84,14 @@ def header_text(row: sqlite3.Row) -> str:
     return "\n".join(parts)
 
 
-def chunk_text(body: str) -> list[str]:
+def chunk_text(body: str, max_chunks: int = MAX_CHUNKS) -> list[str]:
     """Split a body into overlapping chunks that break on line boundaries where they can."""
     body = body.strip()
     if not body:
         return []
     chunks: list[str] = []
     start = 0
-    while start < len(body) and len(chunks) < MAX_CHUNKS:
+    while start < len(body) and len(chunks) < max_chunks:
         end = min(start + CHUNK_CHARS, len(body))
         if end < len(body):
             cut = body.rfind("\n", start + CHUNK_CHARS // 2, end)
@@ -180,35 +180,35 @@ def _client(cfg: SemanticConfig):
     return QdrantClient(path=str(cfg.path))
 
 
-def _ensure_collection(client, size: int) -> None:
+def _ensure_collection(client, size: int, collection: str = COLLECTION) -> None:
     from qdrant_client import models  # noqa: PLC0415
 
-    if client.collection_exists(COLLECTION):
+    if client.collection_exists(collection):
         return
     client.create_collection(
-        COLLECTION, vectors_config=models.VectorParams(size=size, distance=models.Distance.COSINE)
+        collection, vectors_config=models.VectorParams(size=size, distance=models.Distance.COSINE)
     )
 
 
-def _stored(client) -> dict[str, tuple[str, list[int]]]:
-    """gm_msgid -> (content hash, point ids) for everything already embedded."""
+def _stored(
+    client, collection: str = COLLECTION, field: str = "gm_msgid"
+) -> dict[str, tuple[str, list[int]]]:
+    """key -> (content hash, point ids) for everything already embedded in a collection."""
     found: dict[str, tuple[str, list[int]]] = {}
-    if not client.collection_exists(COLLECTION):
+    if not client.collection_exists(collection):
         return found
     offset = None
     while True:
         points, offset = client.scroll(
-            COLLECTION,
+            collection,
             limit=500,
             offset=offset,
-            with_payload=["gm_msgid", "hash"],
+            with_payload=[field, "hash"],
             with_vectors=False,
         )
         for p in points:
             payload = p.payload or {}
-            digest, ids = found.setdefault(
-                payload.get("gm_msgid", ""), (payload.get("hash", ""), [])
-            )
+            _, ids = found.setdefault(payload.get(field, ""), (payload.get("hash", ""), []))
             ids.append(p.id)
         if offset is None:
             return found
