@@ -66,7 +66,8 @@ def show_scan(
     if kind not in semantic_ocr.KINDS:
         raise SemanticError(f"source must be one of {', '.join(SOURCES)}")
     conn.row_factory = sqlite3.Row
-    row = conn.execute(f"{semantic_ocr._SELECT[kind]} WHERE id = ?", (row_id,)).fetchone()  # noqa: S608
+    query = semantic_ocr._SELECT[kind] + " WHERE id = ?"
+    row = conn.execute(query, (row_id,)).fetchone()
     if row is None:
         raise SemanticError("That scan is not in the database")
     keys = row.keys()
@@ -98,4 +99,3 @@ def show_scan(
         "url": scan_url(row, base_url=base_url, root_path=root_path),
         "notes": [] if row["raw_text"] else ["No text was read from this scan."],
     }
-
