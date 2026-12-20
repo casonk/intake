@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Add `intake show mail|receipts|letters|documents ID [--json] [--no-mailbox]`: the full record behind a search hit, read-only. A scan shows its OCR text, translation and File Browser link. A mail shows its index details and its body, read from All Mail with `BODY.PEEK` (never marks it read, checked against the Gmail message id); mail that has left the mailbox, is too large, or cannot be read falls back to the saved excerpt and says so. `intake search` hits now carry the `id` to open.
+
 - `intake search` hits carry a `url` to their source: a mail opens its Gmail conversation, and a scan opens in File Browser (`[report_links]`, from its stored location, so no mount is needed). It prints under each hit and is part of `--json`.
 
 - `intake search --json` prints one JSON document (query, results, skipped stores) so another program, such as the clockwork search page, can call it.

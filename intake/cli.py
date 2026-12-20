@@ -3373,6 +3373,65 @@ def _cmd_search(args: argparse.Namespace, settings: dict) -> None:
     print(f"\n{len(found.results)} result(s)")
 
 
+def _cmd_show(args: argparse.Namespace, settings: dict) -> None:
+    """Print the full record behind one search hit (read-only; a mail's body is only peeked)."""
+    from intake import file_links, mailindex, semantic, semantic_show  # noqa: PLC0415
+    from intake.db import init_db  # noqa: PLC0415
+
+    try:
+        if args.source == "mail":
+            if not args.id.isdigit():
+                raise semantic.SemanticError("A mail id is the numeric Gmail message id")
+            bodies = None
+            sr_path = settings.get("email", {}).get("shock_relay_config", "")
+            if sr_path and not args.no_mailbox:
+                from intake.email import _load_shock_relay  # noqa: PLC0415
+
+                try:
+                    sr = _load_shock_relay(sr_path)
+                    sr_config = sr.load_config(sr_path)
+                    sr.validate_imap(sr_config)
+                    bodies = semantic.MailboxBodies(sr, sr_config)
+                except Exception:  # noqa: BLE001 - the saved excerpt is the fallback
+                    bodies = None
+            conn = mailindex.connect(_mail_index_path(settings))
+            try:
+                record = semantic_show.show_mail(conn, args.id, bodies=bodies)
+            finally:
+                conn.close()
+                if bodies is not None:
+                    bodies.close()
+        else:
+            if not args.id.isdigit():
+                raise semantic.SemanticError("A scan id is a number")
+            conn = init_db(Path(settings.get("db_path") or _DEFAULT_DB))
+            try:
+                record = semantic_show.show_scan(
+                    conn,
+                    args.source,
+                    int(args.id),
+                    base_url=file_links.configured_filebrowser_base_url(settings),
+                    root_path=file_links.configured_filebrowser_receipt_root(settings),
+                )
+            finally:
+                conn.close()
+    except semantic.SemanticError as exc:
+        raise SystemExit(str(exc)) from exc
+    if args.json:
+        print(json.dumps(record))
+        return
+    print(record["title"])
+    for label, value in record["meta"]:
+        print(f"  {label}: {value}")
+    for note in record["notes"]:
+        print(f"  ({note})")
+    print(f"\n{record['text']}")
+    if record["translation"]:
+        print(f"\nTranslation:\n{record['translation']}")
+    if record["url"]:
+        print(f"\n{record['url']}")
+
+
 def _mail_index_path(settings: dict) -> Path:
     cfg = settings.get("mail_index") if isinstance(settings.get("mail_index"), dict) else {}
     return _repo_relative_path(str(cfg.get("path") or "data/mailindex.db"))
@@ -5244,6 +5303,15 @@ def main() -> None:
     p_search.add_argument(
         "--json", action="store_true", help="Print one JSON document (for other programs)"
     )
+    p_show = sub.add_parser(
+        "show", help="Print the full record behind a search hit (read-only; mail is only peeked)"
+    )
+    p_show.add_argument("source", choices=("mail", "receipts", "letters", "documents"))
+    p_show.add_argument("id", help="The id a search result reports")
+    p_show.add_argument(
+        "--no-mailbox", action="store_true", help="Mail: use the saved excerpt, skip the mailbox"
+    )
+    p_show.add_argument("--json", action="store_true", help="Print one JSON document")
 
     # promotions digest
     p_promos = sub.add_parser(
@@ -5360,6 +5428,8 @@ def main() -> None:
         _cmd_ocr(args, settings)
     elif args.command == "search":
         _cmd_search(args, settings)
+    elif args.command == "show":
+        _cmd_show(args, settings)
     elif args.command == "daemon":
         _cmd_daemon(args, settings)
 
