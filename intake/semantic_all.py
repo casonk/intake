@@ -9,8 +9,10 @@ from __future__ import annotations
 import re
 import sqlite3
 from dataclasses import dataclass, field
+from pathlib import PurePosixPath
 
-from intake import mailindex, semantic, semantic_ocr
+from intake import file_links, mailindex, review_web, semantic, semantic_ocr
+from intake.media import is_supported_receipt
 from intake.semantic import SemanticConfig, SemanticError
 
 SOURCES = ("mail", "ocr")
@@ -25,6 +27,7 @@ class Result:
     where: str  # queue for mail, filename for scans
     gone: bool = False
     excerpt: str = ""
+    url: str = ""  # where the source opens: the Gmail conversation, or the scan in File Browser
 
 
 @dataclass
@@ -39,6 +42,20 @@ def snippet(text: str, width: int = 240) -> str:
     return flat if len(flat) <= width else flat[: width - 1].rstrip() + "…"
 
 
+def scan_url(row, *, base_url: str | None, root_path: str) -> str:
+    """The File Browser link of a scan, from its stored location (no mount is needed)."""
+    folder = str(row["receipt_dir"] or "").strip().strip("/")
+    name = str(row["filename"] or "")
+    if not folder or not name:
+        return ""
+    relative = (
+        PurePosixPath(folder)
+        if PurePosixPath(folder).suffix and is_supported_receipt(folder)
+        else PurePosixPath(folder) / name
+    )
+    return file_links.filebrowser_uri(relative, base_url=base_url, root_path=root_path) or ""
+
+
 def search_all(
     mail_conn: sqlite3.Connection,
     ocr_conn: sqlite3.Connection,
@@ -48,6 +65,8 @@ def search_all(
     limit: int = 10,
     sources: tuple[str, ...] = SOURCES,
     live_only: bool = False,
+    receipt_base_url: str | None = None,
+    receipt_root_path: str = file_links.DEFAULT_FILEBROWSER_RECEIPT_ROOT,
 ) -> Combined:
     """The *limit* best matches across the chosen *sources*, best first."""
     for source in sources:
@@ -67,6 +86,7 @@ def search_all(
                         mailindex.row_queue(row),
                         bool(row["gone"]),
                         snippet(row["excerpt"]),
+                        review_web.gmail_url(row["thread_id"]) or "",
                     )
                 )
         except SemanticError as exc:
@@ -84,6 +104,7 @@ def search_all(
                         row["filename"],
                         False,
                         snippet(row["raw_text"]),
+                        scan_url(row, base_url=receipt_base_url, root_path=receipt_root_path),
                     )
                 )
         except SemanticError as exc:

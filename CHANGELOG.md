@@ -1,5 +1,7 @@
 ## Unreleased
 
+- `intake search` hits carry a `url` to their source: a mail opens its Gmail conversation, and a scan opens in File Browser (`[report_links]`, from its stored location, so no mount is needed). It prints under each hit and is part of `--json`.
+
 - `intake search --json` prints one JSON document (query, results, skipped stores) so another program, such as the clockwork search page, can call it.
 - Add `intake search "<query>" [--source mail|ocr] [--limit N] [--live-only] [--excerpt]`: one semantic query over indexed mail and OCR'd receipts, letters and documents, merged by similarity (both stores share one local model and cosine scale). A store that has not been embedded yet is skipped with a note. `--excerpt` prints the stored text under each hit, which is the only evidence left for mail that has left the mailbox (`[gone]`); `intake mail semantic` and `intake ocr semantic` take `--excerpt` too.
 
