@@ -67,3 +67,29 @@ def test_an_unembedded_store_is_skipped_but_both_missing_is_an_error(env):
         semantic_all.search_all(mail, ocr, other, "tuition")
     with pytest.raises(semantic.SemanticError, match="source"):
         semantic_all.search_all(mail, ocr, cfg, "x", sources=("mms",))
+
+
+def test_cli_json_output_is_one_parseable_document(env, tmp_path, capsys):
+    import argparse
+    import json
+
+    from intake import cli
+
+    mail, ocr, cfg = env
+    semantic.embed_index(mail, cfg)
+    semantic_ocr.embed_ocr(ocr, cfg)
+    mail.close()
+    ocr.close()
+    settings = {
+        "db_path": str(tmp_path / "intake.db"),
+        "mail_index": {"path": str(tmp_path / "mail.db")},
+        "mail_semantic": {"path": str(cfg.path)},
+    }
+    args = argparse.Namespace(
+        query="tuition", source=None, limit=5, live_only=False, excerpt=False, json=True
+    )
+    cli._cmd_search(args, settings)
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["query"] == "tuition" and doc["skipped"] == {}
+    assert {r["source"] for r in doc["results"]} >= {"mail", "letters"}
+    assert {"score", "date", "label", "where", "gone", "excerpt"} <= set(doc["results"][0])

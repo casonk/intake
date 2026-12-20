@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import importlib
 import json
 import shlex
@@ -3345,6 +3346,17 @@ def _cmd_search(args: argparse.Namespace, settings: dict) -> None:
     finally:
         mail_conn.close()
         ocr_conn.close()
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "query": args.query,
+                    "results": [dataclasses.asdict(r) for r in found.results],
+                    "skipped": found.skipped,
+                }
+            )
+        )
+        return
     for res in found.results:
         print(
             f"{res.score:.3f}  {res.source[:-1] if res.source != 'mail' else 'mail':<8} "
@@ -5224,6 +5236,9 @@ def main() -> None:
     )
     p_search.add_argument(
         "--excerpt", action="store_true", help="Show the stored text under each hit"
+    )
+    p_search.add_argument(
+        "--json", action="store_true", help="Print one JSON document (for other programs)"
     )
 
     # promotions digest
