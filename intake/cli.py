@@ -3324,7 +3324,7 @@ def _cmd_career(args: argparse.Namespace, settings: dict) -> None:
 
 def _cmd_search(args: argparse.Namespace, settings: dict) -> None:
     """One semantic query over indexed mail and OCR'd scans (local model, read-only)."""
-    from intake import mailindex, semantic, semantic_all  # noqa: PLC0415
+    from intake import file_links, mailindex, semantic, semantic_all  # noqa: PLC0415
     from intake.db import init_db  # noqa: PLC0415
 
     sources = tuple(args.source or semantic_all.SOURCES)
@@ -3340,6 +3340,8 @@ def _cmd_search(args: argparse.Namespace, settings: dict) -> None:
             limit=args.limit,
             sources=sources,
             live_only=args.live_only,
+            receipt_base_url=file_links.configured_filebrowser_base_url(settings),
+            receipt_root_path=file_links.configured_filebrowser_receipt_root(settings),
         )
     except semantic.SemanticError as exc:
         raise SystemExit(str(exc)) from exc
@@ -3362,6 +3364,8 @@ def _cmd_search(args: argparse.Namespace, settings: dict) -> None:
             f"{res.score:.3f}  {res.source[:-1] if res.source != 'mail' else 'mail':<8} "
             f"{res.date:<10}  {res.label[:70]:<70} {res.where}" + ("  [gone]" if res.gone else "")
         )
+        if res.url:
+            print(f"        {res.url}")
         if args.excerpt and res.excerpt:
             print(f"        {res.excerpt}")
     for source, reason in found.skipped.items():

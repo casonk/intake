@@ -30,11 +30,11 @@ MAX_CHUNKS = 40  # a manual can run to 100k characters; the first 70k is plenty 
 KINDS = ("receipts", "letters", "documents")
 
 _SELECT = {
-    "receipts": "SELECT id, filename, scan_date AS date, category, merchant, total, raw_text, "
+    "receipts": "SELECT id, filename, receipt_dir, scan_date AS date, category, merchant, total, raw_text, "
     "translated_text FROM receipts",
-    "letters": "SELECT id, filename, scan_date AS date, category, sender, recipient, subject, "
+    "letters": "SELECT id, filename, receipt_dir, scan_date AS date, category, sender, recipient, subject, "
     "letter_date, raw_text, '' AS translated_text FROM letters",
-    "documents": "SELECT id, filename, scan_date AS date, category, title, issuer, subject, "
+    "documents": "SELECT id, filename, receipt_dir, scan_date AS date, category, title, issuer, subject, "
     "document_kind, model_number, raw_text, '' AS translated_text FROM documents",
 }
 

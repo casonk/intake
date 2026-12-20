@@ -93,3 +93,39 @@ def test_cli_json_output_is_one_parseable_document(env, tmp_path, capsys):
     assert doc["query"] == "tuition" and doc["skipped"] == {}
     assert {r["source"] for r in doc["results"]} >= {"mail", "letters"}
     assert {"score", "date", "label", "where", "gone", "excerpt"} <= set(doc["results"][0])
+
+
+def test_hits_link_to_their_sources(env):
+    mail, ocr, cfg = env
+    mail.execute("UPDATE messages SET thread_id='1872685153078471352' WHERE gm_msgid='1'")
+    mail.commit()
+    semantic.embed_index(mail, cfg)
+    semantic_ocr.embed_ocr(ocr, cfg)
+    found = semantic_all.search_all(
+        mail, ocr, cfg, "tuition", limit=5, receipt_base_url="https://files.example.internal"
+    )
+    mail_hit = next(r for r in found.results if r.source == "mail" and r.gone)
+    assert mail_hit.url.startswith("https://mail.google.com/mail/u/0/#all/")
+    letter = next(r for r in found.results if r.source == "letters")
+    assert letter.url == "https://files.example.internal/files/receipt/r/l.jpg"
+    no_mail_thread = next(r for r in found.results if r.source == "mail" and not r.gone)
+    assert no_mail_thread.url == ""  # no thread id, so no guessed link
+
+
+def test_scan_url_handles_files_folders_and_spaces():
+    row = {"receipt_dir": "grocery/a b.pdf", "filename": "a b.pdf"}
+    base = "https://f.example"
+    assert semantic_all.scan_url(row, base_url=base, root_path="receipt").endswith(
+        "/files/receipt/grocery/a%20b.pdf"
+    )
+    folder = {"receipt_dir": "email/documents", "filename": "e_1.txt"}
+    assert semantic_all.scan_url(folder, base_url=base, root_path="receipt").endswith(
+        "/files/receipt/email/documents/e_1.txt"
+    )
+    assert (
+        semantic_all.scan_url(
+            {"receipt_dir": "", "filename": "x.pdf"}, base_url=base, root_path="r"
+        )
+        == ""
+    )
+    assert semantic_all.scan_url(folder, base_url=None, root_path="receipt") == ""
