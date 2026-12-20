@@ -297,6 +297,7 @@ class MailApp:
         row = mailindex.get_message(conn, msgid) if re.fullmatch(_MSGID_RE, msgid) else None
         if row is None or row["gone"]:
             return self._not_found(conn)
+        mailindex.touch(conn, "mail", msgid)
         queue = mailindex.row_queue(row)
         labels = "".join(
             f'<span class="chip">{esc(x)}</span>'

@@ -12,6 +12,15 @@ each stage removing one more layer and keeping the rest::
     stage 3 (15 years)                     the search vectors (no longer found by meaning)
     stage 4 (25 years)                     the index record (a tombstone stops sync re-adding it)
 
+Retention follows **last access** as well as age. A message you open is recorded, and its effective
+age becomes the shorter of its real age and the time since you last opened it: a twelve-year-old
+message opened yesterday is treated as new (opening it also restores a compressed body to plain),
+and goes back down the tiers only after it has sat untouched for as long as a new one would.
+
+OCR text is not archived: the pipeline reads ``raw_text`` for every receipt (reference ids,
+purchaser detection, translation), so it stays as it is. What ages is the scans' search vectors,
+retired after ``ocr_vector_years`` (opt-in, with ``delete``); the scan, its text and its file stay.
+
 The mailbox is never touched. A run only plans unless ``apply`` is set.
 """
 
@@ -27,6 +36,7 @@ from intake import mailindex
 DEFAULT_ZLIB_DAYS = 180
 DEFAULT_LZMA_DAYS = 730
 DEFAULT_DELETE_YEARS = (5, 10, 15, 25)
+DEFAULT_OCR_VECTOR_YEARS = 15
 STAGE_NAMES = {
     1: "full body",
     2: "excerpt and summary",
@@ -47,6 +57,7 @@ class Policy:
     delete: bool = False
     delete_years: tuple[int, ...] = DEFAULT_DELETE_YEARS
     auto: bool = True
+    ocr_vector_years: int = DEFAULT_OCR_VECTOR_YEARS  # 0 keeps every scan's vectors
 
     def codec_for(self, age_days: float) -> str:
         if age_days >= self.lzma_after_days:
@@ -66,6 +77,14 @@ class Report:
     bytes_after: int = 0
     stages: dict[int, int] = field(default_factory=dict)  # stage -> messages moved to it
     vectors_pending: int = 0  # stage 3 reached, but no vector store was available
+    held_back: int = 0  # old enough to move, but opened recently
+    applied: bool = False
+
+
+@dataclass
+class OcrReport:
+    retired: int = 0  # scans whose search vectors were (or would be) retired
+    held_back: int = 0  # old enough to retire, but opened recently
     applied: bool = False
 
 
@@ -80,11 +99,14 @@ def policy_from(settings: dict) -> Policy:
             delete=cfg.get("delete", False) is True,
             delete_years=years,
             auto=cfg.get("auto", True) is not False,
+            ocr_vector_years=int(cfg.get("ocr_vector_years", DEFAULT_OCR_VECTOR_YEARS)),
         )
     except (TypeError, ValueError) as exc:
         raise ArchiveError(f"[mail_archive] has a value that is not a number: {exc}") from exc
     if not 0 < policy.zlib_after_days <= policy.lzma_after_days:
         raise ArchiveError("[mail_archive] needs 0 < zlib_after_days <= lzma_after_days")
+    if policy.ocr_vector_years < 0:
+        raise ArchiveError("[mail_archive] ocr_vector_years must be 0 (never) or positive")
     if (
         len(years) > len(STAGE_NAMES)
         or list(years) != sorted(set(years))
@@ -97,15 +119,24 @@ def policy_from(settings: dict) -> Policy:
     return policy
 
 
-def _age_days(row, now: datetime) -> float:
-    raw = row["sent_at"] or row["first_indexed_at"] or ""
+def _days_since(raw: str | None, now: datetime) -> float | None:
     try:
-        when = datetime.fromisoformat(raw)
+        when = datetime.fromisoformat(raw or "")
     except ValueError:
-        return 0.0
+        return None
     if when.tzinfo is None:
         when = when.replace(tzinfo=UTC)
     return max((now - when).total_seconds() / 86400, 0.0)
+
+
+def _age_days(row, now: datetime) -> float:
+    return _days_since(row["sent_at"] or row["first_indexed_at"], now) or 0.0
+
+
+def _effective_days(age: float, last_accessed: str | None, now: datetime) -> float:
+    """The age retention acts on: the real age, or the time since last opened if that is shorter."""
+    idle = _days_since(last_accessed, now) if last_accessed else None
+    return age if idle is None else min(age, idle)
 
 
 def run(
@@ -122,11 +153,14 @@ def run(
     rank = {name: n for n, name in enumerate(mailindex.CODECS)}
 
     for row in conn.execute(
-        "SELECT b.gm_msgid, b.body, b.codec, b.data, m.sent_at, m.first_indexed_at "
-        "FROM bodies b JOIN messages m ON m.gm_msgid = b.gm_msgid"
+        "SELECT b.gm_msgid, b.body, b.codec, b.data, m.sent_at, m.first_indexed_at, "
+        "a.last_accessed_at FROM bodies b JOIN messages m ON m.gm_msgid = b.gm_msgid "
+        "LEFT JOIN access a ON a.source = 'mail' AND a.ref = b.gm_msgid"
     ).fetchall():
-        target = policy.codec_for(_age_days(row, now))
+        age = _age_days(row, now)
+        target = policy.codec_for(_effective_days(age, row["last_accessed_at"], now))
         if rank[target] <= rank[row["codec"]]:
+            report.held_back += int(rank[policy.codec_for(age)] > rank[row["codec"]])
             continue
         text = mailindex.unpack_body(row["body"], row["codec"], row["data"])
         packed_text, packed = mailindex.pack_body(text, target)
@@ -155,9 +189,18 @@ def run(
 
 def _delete_stages(conn, policy, report, now, apply, delete_vectors) -> None:
     rows = conn.execute(
-        "SELECT gm_msgid, uid, sent_at, first_indexed_at, archive_stage FROM messages"
+        "SELECT m.gm_msgid, m.uid, m.sent_at, m.first_indexed_at, m.archive_stage, "
+        "a.last_accessed_at FROM messages m "
+        "LEFT JOIN access a ON a.source = 'mail' AND a.ref = m.gm_msgid"
     ).fetchall()
-    wanted = {r["gm_msgid"]: policy.stage_for(_age_days(r, now)) for r in rows}
+    wanted = {}
+    for r in rows:
+        age = _age_days(r, now)
+        wanted[r["gm_msgid"]] = policy.stage_for(_effective_days(age, r["last_accessed_at"], now))
+        report.held_back += int(
+            policy.stage_for(age) > r["archive_stage"]
+            and wanted[r["gm_msgid"]] <= r["archive_stage"]
+        )
     stage_of = {r["gm_msgid"]: r["archive_stage"] for r in rows}
     uid_of = {r["gm_msgid"]: r["uid"] for r in rows}
     for stage in range(1, len(policy.delete_years) + 1):
@@ -199,6 +242,60 @@ def _delete_stages(conn, policy, report, now, apply, delete_vectors) -> None:
                     f"UPDATE messages SET archive_stage=? WHERE gm_msgid IN ({marks})",
                     [stage, *chunk],
                 )
+
+
+def run_ocr(
+    ocr_conn,
+    index_conn,
+    policy: Policy,
+    *,
+    apply: bool = False,
+    now: datetime | None = None,
+    delete_vectors: Callable[[list[str]], object] | None = None,
+) -> OcrReport:
+    """Retire the search vectors of scans that are old and have not been opened for as long.
+
+    Only vectors go (and only with ``delete`` on): the scan, its OCR text, its row and its file
+    are never touched, and opening a retired scan brings its vectors back on the next ``ocr embed``.
+    """
+    from intake import semantic_ocr  # noqa: PLC0415
+
+    now = now or datetime.now(UTC)
+    report = OcrReport(applied=apply)
+    if not (policy.delete and policy.ocr_vector_years):
+        return report
+    threshold = policy.ocr_vector_years * 365.25
+    retired = mailindex.retired_ocr(index_conn)
+    opened = {
+        r["ref"]: r["last_accessed_at"]
+        for r in index_conn.execute("SELECT ref, last_accessed_at FROM access WHERE source='ocr'")
+    }
+    due_keys: list[str] = []
+    for kind in semantic_ocr.KINDS:
+        for row in ocr_conn.execute(f"SELECT id, scan_date FROM {kind}").fetchall():
+            key = semantic_ocr.key_of(kind, row["id"])
+            if key in retired:
+                continue
+            age = _days_since(row["scan_date"], now) or 0.0
+            if age < threshold:
+                continue
+            if _effective_days(age, opened.get(key), now) < threshold:
+                report.held_back += 1
+                continue
+            due_keys.append(key)
+    report.retired = len(due_keys)
+    if apply and due_keys:
+        if delete_vectors is None:
+            report.retired = 0
+            return report
+        delete_vectors(due_keys)
+        stamp = now.isoformat(timespec="seconds")
+        index_conn.executemany(
+            "INSERT OR REPLACE INTO ocr_retired (kind, row_id, retired_at) VALUES (?, ?, ?)",
+            [(k.split(":")[0], int(k.split(":")[1]), stamp) for k in due_keys],
+        )
+        index_conn.commit()
+    return report
 
 
 def due(conn, now: datetime | None = None) -> bool:

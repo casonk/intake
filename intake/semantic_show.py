@@ -30,6 +30,13 @@ def show_mail(conn: sqlite3.Connection, gm_msgid: str, *, bodies=None) -> dict:
     stored = mailindex.get_body(conn, gm_msgid)
     body = stored if stored is not None else (bodies.get(row) if bodies is not None else None)
     origin = "stored" if stored is not None else "mailbox"
+    mailindex.touch(conn, "mail", gm_msgid)
+    if stored is not None and row["archive_stage"] == 0:
+        # Opened, so it moves back out of the compressed tier; retention recompresses it once idle.
+        packed = conn.execute("SELECT codec FROM bodies WHERE gm_msgid=?", (gm_msgid,)).fetchone()
+        if packed and packed["codec"] != "none":
+            mailindex.store_body(conn, gm_msgid, stored)
+            conn.commit()
     sender = f"{row['sender_name']} <{row['sender']}>" if row["sender_name"] else row["sender"]
     try:
         labels = ", ".join(json.loads(row["labels"] or "[]"))

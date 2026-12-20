@@ -364,3 +364,8 @@ reports_dir = "reports"
 # # 4 the index record. The mailbox itself is never touched.
 # delete = false
 # delete_after_years = [5, 10, 15, 25]
+# # Retention also follows last access: a message you open is treated as new again (an opened
+# # compressed body is restored to plain), and only goes down the tiers after it has sat untouched
+# # as long. Scans' OCR text is never archived (the pipeline reads it); with delete = true their
+# # search vectors are retired after this many years (0 = never) and return when you open the scan.
+# ocr_vector_years = 15
