@@ -27,6 +27,7 @@ class Result:
     where: str  # queue for mail, filename for scans
     gone: bool = False
     excerpt: str = ""
+    id: str = ""  # with the source, what `intake show` opens
     url: str = ""  # where the source opens: the Gmail conversation, or the scan in File Browser
 
 
@@ -86,6 +87,7 @@ def search_all(
                         mailindex.row_queue(row),
                         bool(row["gone"]),
                         snippet(row["excerpt"]),
+                        hit.gm_msgid,
                         review_web.gmail_url(row["thread_id"]) or "",
                     )
                 )
@@ -104,6 +106,7 @@ def search_all(
                         row["filename"],
                         False,
                         snippet(row["raw_text"]),
+                        str(hit.row_id),
                         scan_url(row, base_url=receipt_base_url, root_path=receipt_root_path),
                     )
                 )
