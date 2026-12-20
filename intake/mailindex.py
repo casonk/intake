@@ -69,6 +69,18 @@ CREATE TABLE IF NOT EXISTS bodies (
     codec TEXT NOT NULL DEFAULT 'none',
     data BLOB
 );
+CREATE TABLE IF NOT EXISTS access (
+    source TEXT NOT NULL,
+    ref TEXT NOT NULL,
+    last_accessed_at TEXT NOT NULL,
+    PRIMARY KEY (source, ref)
+);
+CREATE TABLE IF NOT EXISTS ocr_retired (
+    kind TEXT NOT NULL,
+    row_id INTEGER NOT NULL,
+    retired_at TEXT NOT NULL,
+    PRIMARY KEY (kind, row_id)
+);
 CREATE TABLE IF NOT EXISTS tombstones (
     gm_msgid TEXT PRIMARY KEY,
     uid INTEGER NOT NULL,
@@ -582,6 +594,30 @@ def get_body(conn: sqlite3.Connection, gm_msgid: str) -> str | None:
         "SELECT body, codec, data FROM bodies WHERE gm_msgid = ?", (gm_msgid,)
     ).fetchone()
     return unpack_body(row["body"], row["codec"], row["data"]) if row else None
+
+
+def touch(conn: sqlite3.Connection, source: str, ref: str, now: str | None = None) -> None:
+    """Record that a message (source "mail") or scan (source "ocr", ref "kind:id") was opened.
+
+    Retention reads this: what you open stays out of the archive, what you leave alone ages out.
+    Opening a scan whose search vectors were retired brings it back on the next ``ocr embed``."""
+    conn.execute(
+        "INSERT INTO access (source, ref, last_accessed_at) VALUES (?, ?, ?) "
+        "ON CONFLICT(source, ref) DO UPDATE SET last_accessed_at=excluded.last_accessed_at",
+        (source, ref, now or _now()),
+    )
+    if source == "ocr":
+        kind, _, row_id = ref.partition(":")
+        if row_id.isdigit():
+            conn.execute("DELETE FROM ocr_retired WHERE kind=? AND row_id=?", (kind, int(row_id)))
+    conn.commit()
+
+
+def retired_ocr(conn: sqlite3.Connection) -> frozenset[str]:
+    """``kind:id`` keys of scans whose search vectors were retired by the archive."""
+    return frozenset(
+        f"{r['kind']}:{r['row_id']}" for r in conn.execute("SELECT kind, row_id FROM ocr_retired")
+    )
 
 
 def missing_bodies(conn: sqlite3.Connection) -> list[sqlite3.Row]:

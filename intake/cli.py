@@ -3267,18 +3267,24 @@ def _cmd_email_triage(args: argparse.Namespace, settings: dict, conn) -> None:
 
 def _cmd_ocr(args: argparse.Namespace, settings: dict) -> None:
     """Embed and search the OCR text already stored in the receipts database (local model)."""
-    from intake import semantic, semantic_all, semantic_ocr  # noqa: PLC0415
+    from intake import mailindex, semantic, semantic_all, semantic_ocr  # noqa: PLC0415
     from intake.db import init_db  # noqa: PLC0415
 
     conn = init_db(Path(settings.get("db_path") or _DEFAULT_DB))
     try:
         cfg = semantic.config_from(settings, _mail_index_path(settings))
         if args.ocr_command == "embed":
+            index = mailindex.connect(_mail_index_path(settings))
+            try:
+                retired = mailindex.retired_ocr(index)
+            finally:
+                index.close()
             done = semantic_ocr.embed_ocr(
                 conn,
                 cfg,
                 kinds=tuple(args.kind or semantic_ocr.KINDS),
                 limit=args.limit,
+                skip=retired,
                 progress=lambda n, c: print(f"\r  {n} row(s), {c} chunk(s)", end="", flush=True),
             )
             print(
@@ -3424,6 +3430,11 @@ def _cmd_show(args: argparse.Namespace, settings: dict) -> None:
                 )
             finally:
                 conn.close()
+            index = mailindex.connect(_mail_index_path(settings))
+            try:  # opening a scan counts as access, which retention reads
+                mailindex.touch(index, "ocr", f"{args.source}:{args.id}")
+            finally:
+                index.close()
     except semantic.SemanticError as exc:
         raise SystemExit(str(exc)) from exc
     if args.json:
@@ -3533,6 +3544,29 @@ def _cmd_mail(args: argparse.Namespace, settings: dict) -> None:
                 )
             if report.vectors_pending:
                 print(f"{report.vectors_pending} message(s) wait for the vector stage")
+            if report.held_back:
+                print(f"{report.held_back} message(s) held back because you opened them recently")
+            from intake import semantic_ocr  # noqa: PLC0415
+            from intake.db import init_db  # noqa: PLC0415
+
+            ocr_conn = init_db(Path(settings.get("db_path") or _DEFAULT_DB))
+            try:
+                ocr = mail_archive.run_ocr(
+                    ocr_conn,
+                    conn,
+                    policy,
+                    apply=args.apply,
+                    delete_vectors=lambda keys: semantic_ocr.delete_ocr_vectors(cfg, keys),
+                )
+            finally:
+                ocr_conn.close()
+            if policy.delete and policy.ocr_vector_years:
+                print(
+                    f"{'Retired' if ocr.applied else 'Would retire'} the search vectors of "
+                    f"{ocr.retired} scan(s) older than {policy.ocr_vector_years} year(s) "
+                    f"(scans and their text are never removed); {ocr.held_back} held back "
+                    "because you opened them recently"
+                )
             if not report.applied:
                 print("Plan only; run with --apply to do it.")
         elif args.mail_command == "bodies":

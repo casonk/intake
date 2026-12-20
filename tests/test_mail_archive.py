@@ -195,3 +195,111 @@ def test_vectors_are_deleted_at_their_stage_and_archived_text_is_not_re_embedded
 
     semantic.delete_vectors(cfg, ["a"])
     assert [h.gm_msgid for h in semantic.search(conn, cfg, "milk", limit=5)] == ["b"]
+
+
+def accessed(conn, msgid, days_ago):
+    mailindex.touch(conn, "mail", msgid, sent(days_ago))
+
+
+def test_a_recently_opened_message_is_held_back_and_an_idle_one_ages_normally(conn):
+    policy = mail_archive.policy_from({})
+    accessed(conn, "old", 3)  # 3+ years old, but opened three days ago
+    accessed(conn, "y6", 400)  # opened 400 days ago: idle long enough for zlib, not lzma
+    plan = mail_archive.run(conn, policy, apply=True, now=NOW)
+    got = codecs(conn)
+    assert got["old"] == "none" and got["y6"] == "zlib" and got["y11"] == "lzma"
+    assert plan.held_back >= 1
+    # once it has sat untouched long enough it goes down the tiers like any other
+    mail_archive.run(conn, policy, apply=True, now=NOW + timedelta(days=200))
+    assert codecs(conn)["old"] == "zlib"
+    mail_archive.run(conn, policy, apply=True, now=NOW + timedelta(days=800))
+    assert codecs(conn)["old"] == "lzma" and mailindex.get_body(conn, "old") == TEXT
+
+
+def test_opening_a_message_delays_its_staged_deletion(conn):
+    policy = mail_archive.policy_from({"mail_archive": {"delete": True}})
+    accessed(conn, "y6", 2)
+    accessed(conn, "y11", 2000)  # idle ~5.5 years: stage 1 only
+    report = mail_archive.run(conn, policy, apply=True, now=NOW, delete_vectors=lambda ids: None)
+    stage = {r["gm_msgid"]: r["archive_stage"] for r in conn.execute("SELECT * FROM messages")}
+    assert stage["y6"] == 0 and mailindex.get_body(conn, "y6") == TEXT
+    assert stage["y11"] == 1 and report.held_back >= 1
+
+
+def test_showing_a_message_records_the_access_and_restores_a_compressed_body(conn):
+    from intake import semantic_show
+
+    mail_archive.run(conn, mail_archive.policy_from({}), apply=True, now=NOW)
+    assert codecs(conn)["old"] == "lzma"
+    record = semantic_show.show_mail(conn, "old", bodies=None)
+    assert record["text"] == TEXT
+    assert codecs(conn)["old"] == "none"  # opened: back to plain until it is idle again
+    row = conn.execute("SELECT last_accessed_at FROM access WHERE ref='old'").fetchone()
+    assert row is not None
+
+
+def make_ocr(tmp_path):
+    from intake.db import init_db
+
+    ocr = init_db(tmp_path / "intake.db")
+    for filename, scan_date, text in (
+        ("new.jpg", "2026-12-01", "milk"),
+        ("old.jpg", "2005-01-01", "milk"),
+        ("opened.jpg", "2005-01-02", "milk"),
+    ):
+        ocr.execute(
+            "INSERT INTO receipts (filename, scan_date, merchant, category, receipt_dir, raw_text, "
+            "translated_text, processed_at) VALUES (?,?,?,?,?,?,?,?)",
+            (filename, scan_date, "Shop", "grocery", f"g/{filename}", text, "", "t"),
+        )
+    ocr.commit()
+    return ocr
+
+
+def test_old_scans_lose_only_their_search_vectors_and_opening_one_brings_them_back(
+    tmp_path, conn, monkeypatch
+):
+    pytest.importorskip("qdrant_client")
+    from intake import semantic, semantic_ocr
+
+    monkeypatch.setattr(
+        semantic_ocr,
+        "embed",
+        lambda texts, cfg: [[float(t.lower().count("milk")) + 0.1, 1.0] for t in texts],
+    )
+    ocr = make_ocr(tmp_path)
+    ids = {r["filename"]: r["id"] for r in ocr.execute("SELECT id, filename FROM receipts")}
+    cfg = semantic.SemanticConfig(path=tmp_path / "vec")
+    assert semantic_ocr.embed_ocr(ocr, cfg).embedded == 3
+    mailindex.touch(conn, "ocr", f"receipts:{ids['opened.jpg']}", sent(5))  # opened days ago
+
+    policy = mail_archive.policy_from({"mail_archive": {"delete": True}})
+    off = mail_archive.policy_from({})
+    assert mail_archive.run_ocr(ocr, conn, off, now=NOW).retired == 0  # deletion is opt-in
+    plan = mail_archive.run_ocr(ocr, conn, policy, now=NOW)
+    assert (plan.retired, plan.held_back) == (1, 1) and not mailindex.retired_ocr(conn)
+
+    deleter = lambda keys: semantic_ocr.delete_ocr_vectors(cfg, keys)  # noqa: E731
+    done = mail_archive.run_ocr(ocr, conn, policy, apply=True, now=NOW, delete_vectors=deleter)
+    assert done.retired == 1 and mailindex.retired_ocr(conn) == {f"receipts:{ids['old.jpg']}"}
+    found = {h.row["filename"] for h in semantic_ocr.search_ocr(ocr, cfg, "milk", limit=5)}
+    assert found == {"new.jpg", "opened.jpg"}  # the retired scan is no longer found by meaning
+    assert (
+        ocr.execute("SELECT raw_text FROM receipts WHERE filename='old.jpg'").fetchone()[0]
+        == "milk"
+    )
+
+    # a later embed leaves it retired; opening it lifts the retirement and the next embed restores it
+    assert semantic_ocr.embed_ocr(ocr, cfg, skip=mailindex.retired_ocr(conn)).embedded == 0
+    mailindex.touch(conn, "ocr", f"receipts:{ids['old.jpg']}")
+    assert not mailindex.retired_ocr(conn)
+    assert semantic_ocr.embed_ocr(ocr, cfg, skip=mailindex.retired_ocr(conn)).embedded == 1
+    assert "old.jpg" in {
+        h.row["filename"] for h in semantic_ocr.search_ocr(ocr, cfg, "milk", limit=5)
+    }
+
+
+def test_ocr_vector_years_is_validated():
+    assert mail_archive.policy_from({"mail_archive": {"ocr_vector_years": 0}}).ocr_vector_years == 0
+    with pytest.raises(mail_archive.ArchiveError):
+        mail_archive.policy_from({"mail_archive": {"ocr_vector_years": -1}})

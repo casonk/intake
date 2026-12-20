@@ -88,8 +88,11 @@ def embed_ocr(
     kinds: tuple[str, ...] = KINDS,
     limit: int | None = None,
     progress=None,
+    skip: frozenset[str] = frozenset(),
 ) -> OcrResult:
-    """Embed new and changed OCR rows; drop vectors of rows that no longer exist."""
+    """Embed new and changed OCR rows; drop vectors of rows that no longer exist.
+
+    Rows named in *skip* (``kind:id``, vectors retired by the archive) are left unembedded."""
     from qdrant_client import models  # noqa: PLC0415
 
     result = OcrResult()
@@ -102,6 +105,8 @@ def embed_ocr(
             for row in conn.execute(_SELECT[kind]).fetchall():
                 key = key_of(kind, row["id"])
                 seen.add(key)
+                if key in skip:
+                    continue
                 header, body = row_text(kind, row)
                 if not body.strip():
                     continue  # nothing was read from this scan
@@ -148,6 +153,29 @@ def embed_ocr(
     finally:
         client.close()
     return result
+
+
+def delete_ocr_vectors(cfg: SemanticConfig, keys: list[str]) -> int:
+    """Remove every vector of the given scans (``kind:id`` keys); their rows are untouched."""
+    from qdrant_client import models  # noqa: PLC0415
+
+    if not keys:
+        return 0
+    client = _client(cfg)
+    try:
+        if not client.collection_exists(COLLECTION):
+            return 0
+        client.delete(
+            COLLECTION,
+            points_selector=models.FilterSelector(
+                filter=models.Filter(
+                    must=[models.FieldCondition(key="key", match=models.MatchAny(any=list(keys)))]
+                )
+            ),
+        )
+    finally:
+        client.close()
+    return len(keys)
 
 
 def search_ocr(
