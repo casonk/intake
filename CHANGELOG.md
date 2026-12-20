@@ -1,5 +1,6 @@
 ## Unreleased
 
+- `intake search --json` prints one JSON document (query, results, skipped stores) so another program, such as the clockwork search page, can call it.
 - Add `intake search "<query>" [--source mail|ocr] [--limit N] [--live-only] [--excerpt]`: one semantic query over indexed mail and OCR'd receipts, letters and documents, merged by similarity (both stores share one local model and cosine scale). A store that has not been embedded yet is skipped with a note. `--excerpt` prints the stored text under each hit, which is the only evidence left for mail that has left the mailbox (`[gone]`); `intake mail semantic` and `intake ocr semantic` take `--excerpt` too.
 
 - Add semantic search over OCR'd paper: `intake ocr embed [--kind receipts|letters|documents]` embeds the OCR text already stored in `data/intake.db` (`raw_text`, plus a receipt's `translated_text`) in chunks, each headed by the merchant / sender / title, into a second collection of the same local Qdrant store with the same local Ollama model; `intake ocr semantic "<query>" [--kind K]` ranks scans by meaning, one hit per scan. Nothing is read from the Snowbridge share and no scan file is touched; only vectors and a hash are stored. Re-runs embed only new or changed rows and drop vectors of rows that no longer exist; scans where OCR read nothing are skipped.
