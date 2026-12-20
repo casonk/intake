@@ -33,6 +33,7 @@ The mailbox is never touched. A run only plans unless ``apply`` is set.
 from __future__ import annotations
 
 import contextlib
+import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -47,6 +48,8 @@ DEFAULT_DELETE_YEARS = (5, 10, 15, 25)
 DEFAULT_OCR_VECTOR_YEARS = 15
 DEFAULT_CONDENSE_YEARS = 3.0
 DEFAULT_GONE_WAIT_YEARS = 1.0
+DEFAULT_FINANCE_CONDENSE_YEARS = 10.0
+DEFAULT_FINANCE_LABELS = ("intake/processed",)
 CONDENSED_MAX_CHARS = 4000
 CONDENSED_MIN_CHARS = 40
 STAGE_NAMES = {
@@ -74,6 +77,8 @@ class Policy:
     lossy: bool = False
     condense_after_years: float = DEFAULT_CONDENSE_YEARS
     gone_wait_years: float = DEFAULT_GONE_WAIT_YEARS
+    finance_condense_years: float = DEFAULT_FINANCE_CONDENSE_YEARS  # receipts and payments
+    finance_labels: tuple[str, ...] = DEFAULT_FINANCE_LABELS
 
     def codec_for(self, age_days: float) -> str:
         if age_days >= self.lzma_after_days:
@@ -122,6 +127,10 @@ def policy_from(settings: dict) -> Policy:
             lossy=cfg.get("lossy", False) is True,
             condense_after_years=float(cfg.get("condense_after_years", DEFAULT_CONDENSE_YEARS)),
             gone_wait_years=float(cfg.get("gone_wait_years", DEFAULT_GONE_WAIT_YEARS)),
+            finance_condense_years=float(
+                cfg.get("finance_condense_years", DEFAULT_FINANCE_CONDENSE_YEARS)
+            ),
+            finance_labels=tuple(str(x) for x in cfg.get("finance_labels", DEFAULT_FINANCE_LABELS)),
         )
     except (TypeError, ValueError) as exc:
         raise ArchiveError(f"[mail_archive] has a value that is not a number: {exc}") from exc
@@ -129,12 +138,14 @@ def policy_from(settings: dict) -> Policy:
         raise ArchiveError("[mail_archive] needs 0 < zlib_after_days <= lzma_after_days")
     if policy.condense_after_years <= 0 or policy.gone_wait_years < 0:
         raise ArchiveError("[mail_archive] condense_after_years must be positive")
-    condense_by = policy.condense_after_years + policy.gone_wait_years
+    if policy.finance_condense_years < policy.condense_after_years:
+        raise ArchiveError("[mail_archive] finance_condense_years must not be shorter")
+    condense_by = policy.finance_condense_years + policy.gone_wait_years
     first_delete = policy.delete_years[0] if policy.delete_years else None
-    if first_delete is not None and condense_by >= first_delete:
+    if policy.lossy and policy.delete and first_delete is not None and condense_by >= first_delete:
         raise ArchiveError(
-            "[mail_archive] condensing (including gone_wait_years) must come before the first "
-            "deletion stage"
+            "[mail_archive] with lossy and delete both on, condensing (finance_condense_years plus "
+            "gone_wait_years) must come before the first deletion stage"
         )
     if policy.ocr_vector_years < 0:
         raise ArchiveError("[mail_archive] ocr_vector_years must be 0 (never) or positive")
@@ -180,6 +191,15 @@ def condense_text(text: str) -> str:
     return out[:CONDENSED_MAX_CHARS]
 
 
+def _is_finance(row, policy: Policy) -> bool:
+    """A receipt or payment message: it carries one of the ``finance_labels``."""
+    try:
+        labels = {str(x).lower() for x in json.loads(row["labels"] or "[]")}
+    except ValueError:
+        return False
+    return any(name.lower() in labels for name in policy.finance_labels)
+
+
 def _days_since(raw: str | None, now: datetime) -> float | None:
     try:
         when = datetime.fromisoformat(raw or "")
@@ -215,7 +235,7 @@ def run(
 
     for row in conn.execute(
         "SELECT b.gm_msgid, b.body, b.codec, b.data, b.condensed, m.sent_at, m.first_indexed_at, "
-        "m.gone, m.archive_stage, a.last_accessed_at FROM bodies b "
+        "m.gone, m.archive_stage, m.labels, a.last_accessed_at FROM bodies b "
         "JOIN messages m ON m.gm_msgid = b.gm_msgid "
         "LEFT JOIN access a ON a.source = 'mail' AND a.ref = b.gm_msgid"
     ).fetchall():
@@ -224,9 +244,12 @@ def run(
         target = policy.codec_for(effective)
         condense = False
         if policy.lossy and not row["condensed"] and row["archive_stage"] == 0:
-            wait = (
-                policy.condense_after_years + (policy.gone_wait_years if row["gone"] else 0)
-            ) * 365.25
+            years = (
+                policy.finance_condense_years
+                if _is_finance(row, policy)
+                else (policy.condense_after_years)
+            )
+            wait = (years + (policy.gone_wait_years if row["gone"] else 0)) * 365.25
             condense = effective >= wait
             report.held_back += int(not condense and age >= wait)
         if not condense and rank[target] <= rank[row["codec"]]:
