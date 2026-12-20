@@ -3322,6 +3322,20 @@ def _cmd_career(args: argparse.Namespace, settings: dict) -> None:
             print(path)
 
 
+def _open_mailbox_bodies(settings: dict, hint: str):
+    """Read-only access to message bodies in All Mail; exits with a hint when it is not set up."""
+    from intake import semantic  # noqa: PLC0415
+    from intake.email import _load_shock_relay  # noqa: PLC0415
+
+    sr_path = settings.get("email", {}).get("shock_relay_config", "")
+    if not sr_path:
+        raise SystemExit(f"Set [email] shock_relay_config{', ' + hint if hint else ''}")
+    sr = _load_shock_relay(sr_path)
+    sr_config = sr.load_config(sr_path)
+    sr.validate_imap(sr_config)
+    return semantic.MailboxBodies(sr, sr_config)
+
+
 def _cmd_search(args: argparse.Namespace, settings: dict) -> None:
     """One semantic query over indexed mail and OCR'd scans (local model, read-only)."""
     from intake import file_links, mailindex, semantic, semantic_all  # noqa: PLC0415
@@ -3382,25 +3396,20 @@ def _cmd_show(args: argparse.Namespace, settings: dict) -> None:
         if args.source == "mail":
             if not args.id.isdigit():
                 raise semantic.SemanticError("A mail id is the numeric Gmail message id")
-            bodies = None
-            sr_path = settings.get("email", {}).get("shock_relay_config", "")
-            if sr_path and not args.no_mailbox:
-                from intake.email import _load_shock_relay  # noqa: PLC0415
-
-                try:
-                    sr = _load_shock_relay(sr_path)
-                    sr_config = sr.load_config(sr_path)
-                    sr.validate_imap(sr_config)
-                    bodies = semantic.MailboxBodies(sr, sr_config)
-                except Exception:  # noqa: BLE001 - the saved excerpt is the fallback
-                    bodies = None
             conn = mailindex.connect(_mail_index_path(settings))
+            mailbox = None
+            wanted = mailindex.get_body(conn, args.id) is None and not args.no_mailbox
+            if wanted and settings.get("email", {}).get("shock_relay_config"):
+                try:
+                    mailbox = _open_mailbox_bodies(settings, "")
+                except (Exception, SystemExit):  # noqa: BLE001 - the saved text is the fallback
+                    mailbox = None
+            bodies = semantic.CachedBodies(conn, mailbox)
             try:
                 record = semantic_show.show_mail(conn, args.id, bodies=bodies)
             finally:
+                bodies.close()
                 conn.close()
-                if bodies is not None:
-                    bodies.close()
         else:
             if not args.id.isdigit():
                 raise semantic.SemanticError("A scan id is a number")
@@ -3490,6 +3499,25 @@ def _cmd_mail(args: argparse.Namespace, settings: dict) -> None:
                     f"{row['sender'][:34]:<34} {row['subject'][:70]}"
                 )
             print(f"\n{len(rows)} result(s)")
+        elif args.mail_command == "bodies":
+            from intake import semantic  # noqa: PLC0415
+
+            todo = mailindex.missing_bodies(conn)
+            if args.limit is not None:
+                todo = todo[: args.limit]
+            bodies = semantic.CachedBodies(conn, _open_mailbox_bodies(settings, ""))
+            kept = 0
+            try:
+                for n, row in enumerate(todo, 1):
+                    kept += int(bodies.get(row) is not None)
+                    print(f"\r  {n}/{len(todo)} read, {kept} stored", end="", flush=True)
+            finally:
+                bodies.close()
+            total = conn.execute("SELECT COUNT(*) FROM bodies").fetchone()[0]
+            print(
+                f"\nStored {kept} body(ies) locally ({len(todo) - kept} unreadable); "
+                f"{total} message(s) now have a local copy"
+            )
         elif args.mail_command in {"embed", "semantic"}:
             from intake import (
                 semantic,  # noqa: PLC0415
@@ -3499,19 +3527,11 @@ def _cmd_mail(args: argparse.Namespace, settings: dict) -> None:
             try:
                 cfg = semantic.config_from(settings, _mail_index_path(settings))
                 if args.mail_command == "embed":
-                    bodies = None
+                    mailbox = None
                     if not args.excerpt_only:
-                        from intake.email import _load_shock_relay  # noqa: PLC0415
-
-                        sr_path = settings.get("email", {}).get("shock_relay_config", "")
-                        if not sr_path:
-                            raise SystemExit(
-                                "Set [email] shock_relay_config, or use --excerpt-only"
-                            )
-                        sr = _load_shock_relay(sr_path)
-                        sr_config = sr.load_config(sr_path)
-                        sr.validate_imap(sr_config)
-                        bodies = semantic.MailboxBodies(sr, sr_config)
+                        mailbox = _open_mailbox_bodies(settings, "or use --excerpt-only")
+                    # Stored bodies first; the mailbox only for what is not stored yet.
+                    bodies = semantic.CachedBodies(conn, mailbox)
                     try:
                         done = semantic.embed_index(
                             conn,
@@ -3523,8 +3543,7 @@ def _cmd_mail(args: argparse.Namespace, settings: dict) -> None:
                             ),
                         )
                     finally:
-                        if bodies is not None:
-                            bodies.close()
+                        bodies.close()
                     print(
                         f"\nSemantic index ({cfg.model}): {done.embedded} message(s) embedded "
                         f"({done.full} from the full body), {done.chunks} chunk(s), "
@@ -5252,8 +5271,13 @@ def main() -> None:
     p_mail_embed.add_argument(
         "--excerpt-only",
         action="store_true",
-        help="Embed the stored excerpt only; do not read full bodies from the mailbox",
+        help="Do not read the mailbox: use stored bodies, else the stored excerpt",
     )
+    p_mail_bodies = p_mail_sub.add_parser(
+        "bodies",
+        help="Keep a local copy of every readable message body (read-only on the mailbox)",
+    )
+    p_mail_bodies.add_argument("--limit", type=int, default=None, help="Max messages this run")
     p_mail_semantic = p_mail_sub.add_parser(
         "semantic", help="Search the indexed mail by meaning (needs 'mail embed' first)"
     )

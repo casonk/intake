@@ -1,9 +1,10 @@
 """The full record behind a search hit, for reading it without leaving the search page.
 
 Read-only: a scan comes from the receipts database (its OCR text and translation), and a mail is
-its index row plus, when it is still in the mailbox, its body read with ``BODY.PEEK`` (never marks
-it read). Mail that cannot be read from the mailbox, such as mail that has left it or a message over
-the size limit, falls back to the cleaned excerpt kept in the index, and says so.
+its index row plus its body: the local copy when there is one, else read from the mailbox with
+``BODY.PEEK`` (never marks it read) and then kept locally. Mail with no stored body that cannot be
+read, such as mail that has left the mailbox or a message over the size limit, falls back to the
+cleaned excerpt kept in the index, and says so.
 """
 
 from __future__ import annotations
@@ -26,20 +27,24 @@ def show_mail(conn: sqlite3.Connection, gm_msgid: str, *, bodies=None) -> dict:
     row = mailindex.get_message(conn, gm_msgid)
     if row is None:
         raise SemanticError("That message is not in the mail index")
-    body = bodies.get(row) if bodies is not None else None
+    stored = mailindex.get_body(conn, gm_msgid)
+    body = stored if stored is not None else (bodies.get(row) if bodies is not None else None)
+    origin = "stored" if stored is not None else "mailbox"
     sender = f"{row['sender_name']} <{row['sender']}>" if row["sender_name"] else row["sender"]
     try:
         labels = ", ".join(json.loads(row["labels"] or "[]"))
     except ValueError:
         labels = ""
     notes = []
-    if row["gone"]:
+    if body is None and row["gone"]:
         notes.append("This message has left the mailbox; only the saved excerpt is available.")
     elif body is None:
         notes.append(
             "The full body could not be read from the mailbox (too large or unavailable); "
             "showing the saved excerpt."
         )
+    elif row["gone"]:
+        notes.append("This message has left the mailbox; this is the copy saved locally.")
     return {
         "source": "mail",
         "id": gm_msgid,
@@ -53,7 +58,7 @@ def show_mail(conn: sqlite3.Connection, gm_msgid: str, *, bodies=None) -> dict:
             ("Summary", row["summary"]),
         ),
         "text": body if body is not None else row["excerpt"],
-        "text_origin": "mailbox" if body is not None else "excerpt",
+        "text_origin": origin if body is not None else "excerpt",
         "translation": "",
         "url": review_web.gmail_url(row["thread_id"]) or "",
         "notes": notes,

@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Mail bodies are now kept locally: the index stores each message's full readable body (cleaned text, no attachments) in a `bodies` table of `data/mailindex.db` (gitignored, never committed). New mail is stored as `intake mail sync` reads it; `intake mail bodies [--limit N]` backfills what is already indexed (read-only on the mailbox, `BODY.PEEK`, verified against the Gmail message id, each message fetched once). `intake show` and `intake mail embed` read the local copy first, so viewing and re-embedding no longer need the mailbox, and a stored message stays readable in full after it leaves the mailbox. `intake mail embed --excerpt-only` now means "do not read the mailbox" and still uses stored bodies. Messages over the 400 KB fetch limit and mail that left the mailbox before it was stored keep only their excerpt.
+
 - Add `intake show mail|receipts|letters|documents ID [--json] [--no-mailbox]`: the full record behind a search hit, read-only. A scan shows its OCR text, translation and File Browser link. A mail shows its index details and its body, read from All Mail with `BODY.PEEK` (never marks it read, checked against the Gmail message id); mail that has left the mailbox, is too large, or cannot be read falls back to the saved excerpt and says so. `intake search` hits now carry the `id` to open.
 
 - `intake search` hits carry a `url` to their source: a mail opens its Gmail conversation, and a scan opens in File Browser (`[report_links]`, from its stored location, so no mount is needed). It prints under each hit and is part of `--json`.
