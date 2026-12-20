@@ -3532,7 +3532,8 @@ def _cmd_mail(args: argparse.Namespace, settings: dict) -> None:
                 print(
                     f"{'Condensed' if report.applied else 'Would condense'} {report.condensed} "
                     f"body(ies) older than {policy.condense_after_years:g} year(s) "
-                    f"(+{policy.gone_wait_years:g} if gone from the mailbox)"
+                    f"({policy.finance_condense_years:g} for finance mail; "
+                    f"+{policy.gone_wait_years:g} if gone from the mailbox)"
                 )
             else:
                 print("Lossy condensing is off ([mail_archive] lossy = false).")

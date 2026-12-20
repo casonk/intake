@@ -380,3 +380,6 @@ reports_dir = "reports"
 # lossy = false
 # condense_after_years = 3
 # gone_wait_years = 1
+# # Receipt and payment mail (carrying one of these labels) is condensed later.
+# finance_condense_years = 10
+# finance_labels = ["intake/processed"]

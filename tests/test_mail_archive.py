@@ -322,11 +322,11 @@ def test_condense_text_keeps_what_is_unique_to_the_message():
     assert len(mail_archive.condense_text("word " * 5000)) == mail_archive.CONDENSED_MAX_CHARS
 
 
-def put(conn, msgid, days, body, gone=0):
+def put(conn, msgid, days, body, gone=0, labels="[]"):
     conn.execute(
         "INSERT INTO messages (gm_msgid, uid, sender, subject, excerpt, sent_at, gone, "
-        "first_indexed_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
-        (msgid, abs(hash(msgid)) % 10**6, "a@x.com", "s", "ex", sent(days), gone, "t", "t"),
+        "first_indexed_at, updated_at, labels) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        (msgid, abs(hash(msgid)) % 10**6, "a@x.com", "s", "ex", sent(days), gone, "t", "t", labels),
     )
     mailindex.store_body(conn, msgid, body)
     conn.commit()
@@ -387,8 +387,12 @@ def test_lossy_settings_are_validated():
     assert ok.lossy and ok.condense_after_years == 2
     with pytest.raises(mail_archive.ArchiveError):
         mail_archive.policy_from({"mail_archive": {"condense_after_years": 0}})
-    with pytest.raises(mail_archive.ArchiveError):  # condensing must precede deleting
-        mail_archive.policy_from({"mail_archive": {"condense_after_years": 5}})
+    # with lossy and delete both on, condensing must precede deleting (finance waits 10 years)
+    with pytest.raises(mail_archive.ArchiveError):
+        mail_archive.policy_from({"mail_archive": {"lossy": True, "delete": True}})
+    assert mail_archive.policy_from(
+        {"mail_archive": {"lossy": True, "delete": True, "delete_after_years": [12, 15]}}
+    ).lossy
 
 
 def test_reading_a_scan_through_snowbridge_counts_as_opening_it(tmp_path, conn):
@@ -430,3 +434,24 @@ def test_reading_a_scan_through_snowbridge_counts_as_opening_it(tmp_path, conn):
         mail_archive.run_ocr(ocr, conn, policy, apply=True, now=later, receipt_root=root).restored
         == 0
     )
+
+
+def test_finance_mail_is_condensed_later_than_the_rest(tmp_path):
+    c = mailindex.connect(tmp_path / "f.db")
+    put(c, "plain", 6 * 366, QUOTED)
+    put(c, "money", 6 * 366, QUOTED, labels='["intake/processed"]')
+    put(c, "oldmoney", 11 * 366, QUOTED, labels='["Intake/Processed"]')
+    on = mail_archive.policy_from(
+        {"mail_archive": {"lossy": True, "condense_after_years": 5, "gone_wait_years": 0}}
+    )
+    assert on.finance_condense_years == 10
+    done = mail_archive.run(c, on, apply=True, now=NOW)
+    assert done.condensed == 2
+    assert mailindex.is_condensed(c, "plain") and mailindex.is_condensed(c, "oldmoney")
+    assert not mailindex.is_condensed(c, "money")  # finance waits for 10 years
+    with pytest.raises(mail_archive.ArchiveError):
+        mail_archive.policy_from(
+            {"mail_archive": {"condense_after_years": 6, "finance_condense_years": 5}}
+        )
+    with pytest.raises(mail_archive.ArchiveError):  # with delete on, it must precede stage one
+        mail_archive.policy_from({"mail_archive": {"delete": True, "lossy": True}})
