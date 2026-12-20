@@ -352,3 +352,15 @@ reports_dir = "reports"
 # model = "bge-m3"
 # ollama_url = "http://localhost:11434"
 # path = "data/mailvec"
+
+# [mail_archive]
+# # Old mail bodies kept locally are compressed harder with age (lossless, restored when read).
+# # The daemon applies this once a day; intake mail archive shows the plan, --apply runs it.
+# zlib_after_days = 180
+# lzma_after_days = 730
+# auto = true
+# # Deletion is OFF by default and happens only in stages by a message's age, each stage removing
+# # one more layer: 1 the full body, 2 the saved excerpt and summary, 3 the search vectors,
+# # 4 the index record. The mailbox itself is never touched.
+# delete = false
+# delete_after_years = [5, 10, 15, 25]

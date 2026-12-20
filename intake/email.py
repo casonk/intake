@@ -905,18 +905,37 @@ def _refresh_mail_index(sr, config, settings: dict, *, verbose: bool, dry_run: b
             limit=int(cfg.get("sync_limit", 200)),
             time_budget_s=float(cfg.get("sync_time_budget_seconds", 60)),
         )
+        archived = _archive_mail_index(conn, settings)
         summarized = 0
         if cfg.get("summaries", True):
             summarized = mail_summary.summarize_pending(
                 conn, settings, limit=int(cfg.get("summaries_per_poll", 5))
             )
-        if verbose and (result.new or result.refreshed or result.gone or summarized):
+        if verbose and (result.new or result.refreshed or result.gone or summarized or archived):
             print(
                 f"  Mail index: {result.new} new, {result.refreshed} updated, "
                 f"{result.gone} gone, {summarized} summarized"
+                + (f", {archived} archived" if archived else "")
             )
     finally:
         conn.close()
+
+
+def _archive_mail_index(conn, settings: dict) -> int:
+    """Once a day: compress old bodies harder, and delete in stages only if that is switched on."""
+    from intake import mail_archive, semantic  # noqa: PLC0415
+
+    try:
+        cfg = semantic.config_from(
+            settings, Path(conn.execute("PRAGMA database_list").fetchone()[2])
+        )
+        report = mail_archive.run_if_due(
+            conn, settings, delete_vectors=lambda ids: semantic.delete_vectors(cfg, ids)
+        )
+    except Exception as exc:  # noqa: BLE001 - archiving must never stop receipt processing
+        print(f"  Mail archive skipped: {exc}")
+        return 0
+    return (report.compressed + sum(report.stages.values())) if report else 0
 
 
 def _triage_state_path(settings: dict) -> Path:

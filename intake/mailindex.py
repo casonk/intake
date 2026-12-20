@@ -16,9 +16,11 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import lzma
 import re
 import sqlite3
 import time
+import zlib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from email import message_from_bytes
@@ -53,7 +55,8 @@ CREATE TABLE IF NOT EXISTS messages (
     reviewed_at TEXT,
     first_indexed_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    gone INTEGER NOT NULL DEFAULT 0
+    gone INTEGER NOT NULL DEFAULT 0,
+    archive_stage INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS messages_uid ON messages(uid);
 CREATE INDEX IF NOT EXISTS messages_sent ON messages(sent_at DESC);
@@ -62,7 +65,14 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS bodies (
     gm_msgid TEXT PRIMARY KEY,
     body TEXT NOT NULL,
-    stored_at TEXT NOT NULL
+    stored_at TEXT NOT NULL,
+    codec TEXT NOT NULL DEFAULT 'none',
+    data BLOB
+);
+CREATE TABLE IF NOT EXISTS tombstones (
+    gm_msgid TEXT PRIMARY KEY,
+    uid INTEGER NOT NULL,
+    deleted_at TEXT NOT NULL
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
     subject, sender, sender_name, excerpt, summary,
@@ -127,7 +137,25 @@ def connect(path: Path | str) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=5000")
     conn.executescript(SCHEMA)
+    _migrate(conn)
     return conn
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Add the columns older databases lack (CREATE TABLE IF NOT EXISTS never changes a table)."""
+    wanted = {
+        "bodies": (
+            ("codec", "TEXT NOT NULL DEFAULT 'none'"),
+            ("data", "BLOB"),
+        ),
+        "messages": (("archive_stage", "INTEGER NOT NULL DEFAULT 0"),),
+    }
+    for table, columns in wanted.items():
+        have = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+        for name, decl in columns:
+            if name not in have:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+    conn.commit()
 
 
 def queue_of(labels: list[str], in_inbox: bool) -> str:
@@ -388,7 +416,7 @@ def fts_query(text: str) -> str:
 def _has_label(names: tuple[str, ...], *, negate: bool = False) -> tuple[str, list[str]]:
     """SQL (and params) for 'carries any of these labels', matched exactly via json_each."""
     marks = ",".join("?" for _ in names)
-    sql = f"EXISTS (SELECT 1 FROM json_each(messages.labels) WHERE lower(value) IN ({marks}))"  # noqa: S608
+    sql = f"EXISTS (SELECT 1 FROM json_each(messages.labels) WHERE lower(value) IN ({marks}))"
     return (f"NOT {sql}" if negate else sql), [n.lower() for n in names]
 
 
@@ -459,7 +487,7 @@ def list_messages(
     if unread_only:
         where.append("messages.unread = 1")
     return conn.execute(
-        f"SELECT {_LIST_COLUMNS} FROM messages {join} WHERE {' AND '.join(where)} "  # noqa: S608
+        f"SELECT {_LIST_COLUMNS} FROM messages {join} WHERE {' AND '.join(where)} "
         "ORDER BY messages.sent_at DESC, messages.uid DESC LIMIT ? OFFSET ?",
         [*params, limit, offset],
     ).fetchall()
@@ -471,7 +499,7 @@ def queue_counts(conn: sqlite3.Connection) -> dict[str, dict[str, int]]:
     for queue in QUEUES:
         sql, params = queue_sql(queue)
         row = conn.execute(
-            f"SELECT COUNT(*) AS total, COALESCE(SUM(unread), 0) AS unread FROM messages "  # noqa: S608
+            f"SELECT COUNT(*) AS total, COALESCE(SUM(unread), 0) AS unread FROM messages "
             f"WHERE gone = 0 AND ({sql})",
             params,
         ).fetchone()
@@ -514,18 +542,46 @@ def body_text(payload: bytes, sr) -> str:
 MAX_STORED_BODY_CHARS = 1_000_000  # one message; anything longer is cut, never skipped
 
 
-def store_body(conn: sqlite3.Connection, gm_msgid: str, body: str) -> None:
+CODECS = ("none", "zlib", "lzma")  # increasing compression, so "further into archival" is smaller
+
+
+def pack_body(text: str, codec: str) -> tuple[str, bytes | None]:
+    """(text column, data column) for *text* under *codec*; a compressed body has no text."""
+    raw = text.encode("utf-8")
+    if codec == "zlib":
+        return "", zlib.compress(raw, 9)
+    if codec == "lzma":
+        return "", lzma.compress(raw, preset=9 | lzma.PRESET_EXTREME)
+    if codec == "none":
+        return text, None
+    raise ValueError(f"unknown codec {codec!r}")
+
+
+def unpack_body(body: str, codec: str, data: bytes | None) -> str:
+    if codec == "zlib" and data is not None:
+        return zlib.decompress(data).decode("utf-8")
+    if codec == "lzma" and data is not None:
+        return lzma.decompress(data).decode("utf-8")
+    return body
+
+
+def store_body(conn: sqlite3.Connection, gm_msgid: str, body: str, codec: str = "none") -> None:
     """Keep a message's readable body in this database (a local copy; the mailbox is untouched)."""
+    text, data = pack_body(body[:MAX_STORED_BODY_CHARS], codec)
     conn.execute(
-        "INSERT INTO bodies (gm_msgid, body, stored_at) VALUES (?, ?, ?) "
-        "ON CONFLICT(gm_msgid) DO UPDATE SET body=excluded.body, stored_at=excluded.stored_at",
-        (gm_msgid, body[:MAX_STORED_BODY_CHARS], _now()),
+        "INSERT INTO bodies (gm_msgid, body, stored_at, codec, data) VALUES (?, ?, ?, ?, ?) "
+        "ON CONFLICT(gm_msgid) DO UPDATE SET body=excluded.body, stored_at=excluded.stored_at, "
+        "codec=excluded.codec, data=excluded.data",
+        (gm_msgid, text, _now(), codec, data),
     )
 
 
 def get_body(conn: sqlite3.Connection, gm_msgid: str) -> str | None:
-    row = conn.execute("SELECT body FROM bodies WHERE gm_msgid = ?", (gm_msgid,)).fetchone()
-    return row["body"] if row else None
+    """The stored body, restored from its compressed form when it was archived."""
+    row = conn.execute(
+        "SELECT body, codec, data FROM bodies WHERE gm_msgid = ?", (gm_msgid,)
+    ).fetchone()
+    return unpack_body(row["body"], row["codec"], row["data"]) if row else None
 
 
 def missing_bodies(conn: sqlite3.Connection) -> list[sqlite3.Row]:
@@ -533,6 +589,7 @@ def missing_bodies(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return conn.execute(
         "SELECT m.* FROM messages m LEFT JOIN bodies b ON b.gm_msgid = m.gm_msgid "
         "WHERE b.gm_msgid IS NULL AND m.gone = 0 AND m.uid > 0 AND m.size <= ? "
+        "AND m.archive_stage = 0 "
         "ORDER BY m.sent_at DESC",
         (MAX_FULL_FETCH_BYTES,),
     ).fetchall()
@@ -620,6 +677,10 @@ def sync(
         known = {
             r["uid"]: r["gm_msgid"] for r in conn.execute("SELECT uid, gm_msgid FROM messages")
         }
+        # Records deleted by the archive stay known, so sync does not index them again.
+        known.update(
+            {r["uid"]: r["gm_msgid"] for r in conn.execute("SELECT uid, gm_msgid FROM tombstones")}
+        )
         new_uids = [u for u in reversed(server_uids) if u not in known][:limit]
 
         # 1. labels and read state for recent known mail (cheap: no bodies)

@@ -3499,6 +3499,42 @@ def _cmd_mail(args: argparse.Namespace, settings: dict) -> None:
                     f"{row['sender'][:34]:<34} {row['subject'][:70]}"
                 )
             print(f"\n{len(rows)} result(s)")
+        elif args.mail_command == "archive":
+            from intake import mail_archive, semantic  # noqa: PLC0415
+
+            try:
+                policy = mail_archive.policy_from(settings)
+            except mail_archive.ArchiveError as exc:
+                raise SystemExit(str(exc)) from exc
+            cfg = semantic.config_from(settings, _mail_index_path(settings))
+            report = mail_archive.run(
+                conn,
+                policy,
+                apply=args.apply,
+                delete_vectors=lambda ids: semantic.delete_vectors(cfg, ids),
+            )
+            verb = "Compressed" if report.applied else "Would compress"
+            saved = report.bytes_before - report.bytes_after
+            print(
+                f"{verb} {report.compressed} body(ies): {report.bytes_before:,} -> "
+                f"{report.bytes_after:,} bytes ({saved:,} saved)"
+            )
+            if not policy.delete:
+                print(
+                    "Deletion is off ([mail_archive] delete = false): nothing is ever removed. "
+                    f"Stages when on: {dict(zip(policy.delete_years, mail_archive.STAGE_NAMES.values(), strict=False))}"
+                )
+            for stage, count in sorted(report.stages.items()):
+                years = policy.delete_years[stage - 1]
+                print(
+                    f"{'Deleted' if report.applied else 'Would delete'} the "
+                    f"{mail_archive.STAGE_NAMES[stage]} of {count} message(s) older than "
+                    f"{years} year(s)"
+                )
+            if report.vectors_pending:
+                print(f"{report.vectors_pending} message(s) wait for the vector stage")
+            if not report.applied:
+                print("Plan only; run with --apply to do it.")
         elif args.mail_command == "bodies":
             from intake import semantic  # noqa: PLC0415
 
@@ -5278,6 +5314,11 @@ def main() -> None:
         help="Keep a local copy of every readable message body (read-only on the mailbox)",
     )
     p_mail_bodies.add_argument("--limit", type=int, default=None, help="Max messages this run")
+    p_mail_archive = p_mail_sub.add_parser(
+        "archive",
+        help="Compress old mail bodies harder with age; staged deletion is opt-in (plans by default)",
+    )
+    p_mail_archive.add_argument("--apply", action="store_true", help="Do it, not just plan it")
     p_mail_semantic = p_mail_sub.add_parser(
         "semantic", help="Search the indexed mail by meaning (needs 'mail embed' first)"
     )

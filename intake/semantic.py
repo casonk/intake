@@ -171,11 +171,40 @@ class CachedBodies:
         if stored is not None or self._mailbox is None:
             return stored
         body = self._mailbox.get(row)
-        if body is not None:
+        # An archived message (its local body was deleted on purpose) is read, not kept again.
+        archived = "archive_stage" in row.keys() and row["archive_stage"] >= 1  # noqa: SIM118
+        if body is not None and not archived:
             mailindex.store_body(self._conn, row["gm_msgid"], body)
             self._conn.commit()
             self.fetched += 1
         return body
+
+
+def delete_vectors(cfg: SemanticConfig, gm_msgids: list[str]) -> int:
+    """Remove every vector of the given messages (used when the archive reaches that stage)."""
+    from qdrant_client import models  # noqa: PLC0415
+
+    if not gm_msgids:
+        return 0
+    client = _client(cfg)
+    try:
+        if not client.collection_exists(COLLECTION):
+            return 0
+        client.delete(
+            COLLECTION,
+            points_selector=models.FilterSelector(
+                filter=models.Filter(
+                    must=[
+                        models.FieldCondition(
+                            key="gm_msgid", match=models.MatchAny(any=list(gm_msgids))
+                        )
+                    ]
+                )
+            ),
+        )
+    finally:
+        client.close()
+    return len(gm_msgids)
 
 
 def embed(texts: list[str], cfg: SemanticConfig) -> list[list[float]]:
@@ -265,6 +294,11 @@ def embed_index(
         for row in rows:
             if limit is not None and result.embedded >= limit:
                 break
+            if (
+                row["archive_stage"] >= 2
+            ):  # its text was archived away: keep the vectors as they are
+                result.unchanged += 1
+                continue
             gm = row["gm_msgid"]
             head = header_text(row)
             # Cheap hash first: a live message is fully embedded once per size (it never changes).
