@@ -303,3 +303,130 @@ def test_ocr_vector_years_is_validated():
     assert mail_archive.policy_from({"mail_archive": {"ocr_vector_years": 0}}).ocr_vector_years == 0
     with pytest.raises(mail_archive.ArchiveError):
         mail_archive.policy_from({"mail_archive": {"ocr_vector_years": -1}})
+
+
+def test_condense_text_keeps_what_is_unique_to_the_message():
+    thread = (
+        "Thanks, that works for me.\n\n> earlier quoted line\n"
+        "https://tracking.example.com/x?y=1\nSee you Tuesday.\n\n"
+        "On Mon, Dec 1, 2025 at 9:00 AM Ann <a@x.com> wrote:\nthe older message body\n"
+    )
+    assert mail_archive.condense_text(thread) == "Thanks, that works for me.\n\nSee you Tuesday."
+    assert mail_archive.condense_text(
+        "Body text that is plenty long enough to keep as it is.\n-- \nAnn\n555"
+    ) == ("Body text that is plenty long enough to keep as it is.")
+    quoted_only = (
+        "> a\n> b\nOn Mon, Dec 1, 2025 at 9:00 AM Ann wrote:\nall of it was quoted text here"
+    )
+    assert mail_archive.condense_text(quoted_only) == quoted_only  # never shrinks to nothing
+    assert len(mail_archive.condense_text("word " * 5000)) == mail_archive.CONDENSED_MAX_CHARS
+
+
+def put(conn, msgid, days, body, gone=0):
+    conn.execute(
+        "INSERT INTO messages (gm_msgid, uid, sender, subject, excerpt, sent_at, gone, "
+        "first_indexed_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+        (msgid, abs(hash(msgid)) % 10**6, "a@x.com", "s", "ex", sent(days), gone, "t", "t"),
+    )
+    mailindex.store_body(conn, msgid, body)
+    conn.commit()
+
+
+REPLY = "A real reply that is plenty long enough to keep as it is."
+QUOTED = REPLY + "\n> quoted\n" + "> more quoted line\n" * 30
+
+
+def test_lossy_condensing_is_opt_in_age_and_access_based_and_waits_for_gone_mail(tmp_path):
+    c = mailindex.connect(tmp_path / "l.db")
+    put(c, "live4", 4 * 366, QUOTED)
+    put(c, "gone4", 4 * 366, QUOTED, gone=1)  # 4 years old: 3y + the 1y wait for gone mail
+    put(c, "young", 2 * 366, QUOTED)
+    put(c, "opened", 5 * 366, QUOTED)
+    mailindex.touch(c, "mail", "opened", sent(10))
+    off = mail_archive.run(c, mail_archive.policy_from({}), apply=True, now=NOW)
+    assert off.condensed == 0 and not mailindex.is_condensed(c, "live4")  # off by default
+    on = mail_archive.policy_from({"mail_archive": {"lossy": True}})
+    done = mail_archive.run(c, on, apply=True, now=NOW)
+    assert done.condensed == 2  # the live one and the gone one
+    assert mailindex.is_condensed(c, "live4") and not mailindex.is_condensed(c, "young")
+    assert not mailindex.is_condensed(c, "opened")  # opened ten days ago
+    assert mailindex.get_body(c, "live4") == REPLY
+    assert mailindex.is_condensed(c, "gone4")  # 4y >= 3y + 1y
+    again = mail_archive.run(c, on, apply=True, now=NOW)
+    assert again.condensed == 0  # idempotent
+
+
+def test_opening_a_condensed_live_message_restores_the_original_and_gone_keeps_the_note(tmp_path):
+    from intake import semantic, semantic_show
+
+    c = mailindex.connect(tmp_path / "l.db")
+    put(c, "live", 5 * 366, QUOTED)
+    put(c, "gone", 5 * 366, QUOTED, gone=1)
+    mail_archive.run(
+        c, mail_archive.policy_from({"mail_archive": {"lossy": True}}), apply=True, now=NOW
+    )
+    assert mailindex.is_condensed(c, "live") and mailindex.is_condensed(c, "gone")
+
+    class Mailbox:
+        def get(self, row):
+            return "the full original message " + "x" * 50
+
+        def close(self):
+            pass
+
+    full = semantic_show.show_mail(c, "live", bodies=semantic.CachedBodies(c, Mailbox()))
+    assert full["text"].startswith("the full original") and full["notes"] == []
+    assert not mailindex.is_condensed(c, "live")  # stored whole again
+    kept = semantic_show.show_mail(c, "gone", bodies=semantic.CachedBodies(c, Mailbox()))
+    assert kept["text"] == REPLY
+    assert any("condensed copy" in n and "no longer available" in n for n in kept["notes"])
+
+
+def test_lossy_settings_are_validated():
+    ok = mail_archive.policy_from({"mail_archive": {"lossy": True, "condense_after_years": 2}})
+    assert ok.lossy and ok.condense_after_years == 2
+    with pytest.raises(mail_archive.ArchiveError):
+        mail_archive.policy_from({"mail_archive": {"condense_after_years": 0}})
+    with pytest.raises(mail_archive.ArchiveError):  # condensing must precede deleting
+        mail_archive.policy_from({"mail_archive": {"condense_after_years": 5}})
+
+
+def test_reading_a_scan_through_snowbridge_counts_as_opening_it(tmp_path, conn):
+    import os
+
+    ocr = make_ocr(tmp_path)
+    root = tmp_path / "share"
+    (root / "g").mkdir(parents=True)
+    ancient = (NOW - timedelta(days=9000)).timestamp()
+    recent = (NOW - timedelta(days=4)).timestamp()
+    for name, atime in (("new.jpg", ancient), ("old.jpg", ancient), ("opened.jpg", recent)):
+        f = root / "g" / name
+        f.write_text("x")
+        os.utime(f, (atime, atime))  # atime is what the share's file system records on a read
+    policy = mail_archive.policy_from({"mail_archive": {"delete": True}})
+    stub = lambda keys: None  # noqa: E731
+
+    plan = mail_archive.run_ocr(ocr, conn, policy, now=NOW, delete_vectors=stub, receipt_root=root)
+    assert (plan.retired, plan.held_back) == (1, 1)  # opened.jpg was read four days ago
+    blind = mail_archive.policy_from({"mail_archive": {"delete": True, "count_file_reads": False}})
+    assert mail_archive.run_ocr(ocr, conn, blind, now=NOW, receipt_root=root).retired == 2
+    assert mail_archive.run_ocr(ocr, conn, policy, now=NOW, receipt_root=None).retired == 2
+    # a file that is not on the share says nothing, so it cannot hold a scan back
+    (root / "g" / "opened.jpg").unlink()
+    assert mail_archive.run_ocr(ocr, conn, policy, now=NOW, receipt_root=root).retired == 2
+
+    done = mail_archive.run_ocr(
+        ocr, conn, policy, apply=True, now=NOW, delete_vectors=stub, receipt_root=root
+    )
+    assert done.retired == 2 and len(mailindex.retired_ocr(conn)) == 2
+    # later someone opens one of the retired scans in File Browser: it is brought back
+    later = NOW + timedelta(days=10)
+    os.utime(root / "g" / "old.jpg", (later.timestamp(), later.timestamp()))
+    back = mail_archive.run_ocr(
+        ocr, conn, policy, apply=True, now=later, delete_vectors=stub, receipt_root=root
+    )
+    assert back.restored == 1 and len(mailindex.retired_ocr(conn)) == 1
+    assert (
+        mail_archive.run_ocr(ocr, conn, policy, apply=True, now=later, receipt_root=root).restored
+        == 0
+    )

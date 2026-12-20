@@ -28,6 +28,11 @@ def show_mail(conn: sqlite3.Connection, gm_msgid: str, *, bodies=None) -> dict:
     if row is None:
         raise SemanticError("That message is not in the mail index")
     stored = mailindex.get_body(conn, gm_msgid)
+    condensed = stored is not None and mailindex.is_condensed(conn, gm_msgid)
+    if condensed and bodies is not None and not row["gone"] and hasattr(bodies, "restore"):
+        full = bodies.restore(row)  # the original is still in Gmail: opening it brings it back
+        if full is not None:
+            stored, condensed = full, False
     body = stored if stored is not None else (bodies.get(row) if bodies is not None else None)
     origin = "stored" if stored is not None else "mailbox"
     mailindex.touch(conn, "mail", gm_msgid)
@@ -35,7 +40,7 @@ def show_mail(conn: sqlite3.Connection, gm_msgid: str, *, bodies=None) -> dict:
         # Opened, so it moves back out of the compressed tier; retention recompresses it once idle.
         packed = conn.execute("SELECT codec FROM bodies WHERE gm_msgid=?", (gm_msgid,)).fetchone()
         if packed and packed["codec"] != "none":
-            mailindex.store_body(conn, gm_msgid, stored)
+            mailindex.store_body(conn, gm_msgid, stored, condensed=condensed)
             conn.commit()
     sender = f"{row['sender_name']} <{row['sender']}>" if row["sender_name"] else row["sender"]
     try:
@@ -52,6 +57,15 @@ def show_mail(conn: sqlite3.Connection, gm_msgid: str, *, bodies=None) -> dict:
         )
     elif row["gone"]:
         notes.append("This message has left the mailbox; this is the copy saved locally.")
+    if condensed:
+        notes.append(
+            "This is a condensed copy (quoted replies, signatures and links removed)"
+            + (
+                "; the original is no longer available."
+                if row["gone"]
+                else "; the original is in Gmail."
+            )
+        )
     return {
         "source": "mail",
         "id": gm_msgid,

@@ -933,7 +933,7 @@ def _archive_mail_index(conn, settings: dict) -> int:
             conn, settings, delete_vectors=lambda ids: semantic.delete_vectors(cfg, ids)
         )
         if report is not None:  # the same daily pass retires old scans' search vectors
-            from intake import semantic_ocr  # noqa: PLC0415
+            from intake import file_links, semantic_ocr  # noqa: PLC0415
             from intake.db import init_db  # noqa: PLC0415
 
             ocr_conn = init_db(Path(settings.get("db_path") or "data/intake.db"))
@@ -944,14 +944,15 @@ def _archive_mail_index(conn, settings: dict) -> int:
                     mail_archive.policy_from(settings),
                     apply=True,
                     delete_vectors=lambda keys: semantic_ocr.delete_ocr_vectors(cfg, keys),
+                    receipt_root=file_links.configured_receipt_root(settings),
                 )
             finally:
                 ocr_conn.close()
-            return report.compressed + sum(report.stages.values()) + ocr.retired
+            return report.compressed + report.condensed + sum(report.stages.values()) + ocr.retired
     except Exception as exc:  # noqa: BLE001 - archiving must never stop receipt processing
         print(f"  Mail archive skipped: {exc}")
         return 0
-    return (report.compressed + sum(report.stages.values())) if report else 0
+    return (report.compressed + report.condensed + sum(report.stages.values())) if report else 0
 
 
 def _triage_state_path(settings: dict) -> Path:

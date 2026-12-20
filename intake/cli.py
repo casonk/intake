@@ -3404,7 +3404,9 @@ def _cmd_show(args: argparse.Namespace, settings: dict) -> None:
                 raise semantic.SemanticError("A mail id is the numeric Gmail message id")
             conn = mailindex.connect(_mail_index_path(settings))
             mailbox = None
-            wanted = mailindex.get_body(conn, args.id) is None and not args.no_mailbox
+            wanted = (
+                mailindex.get_body(conn, args.id) is None or mailindex.is_condensed(conn, args.id)
+            ) and not args.no_mailbox
             if wanted and settings.get("email", {}).get("shock_relay_config"):
                 try:
                     mailbox = _open_mailbox_bodies(settings, "")
@@ -3526,6 +3528,14 @@ def _cmd_mail(args: argparse.Namespace, settings: dict) -> None:
             )
             verb = "Compressed" if report.applied else "Would compress"
             saved = report.bytes_before - report.bytes_after
+            if policy.lossy:
+                print(
+                    f"{'Condensed' if report.applied else 'Would condense'} {report.condensed} "
+                    f"body(ies) older than {policy.condense_after_years:g} year(s) "
+                    f"(+{policy.gone_wait_years:g} if gone from the mailbox)"
+                )
+            else:
+                print("Lossy condensing is off ([mail_archive] lossy = false).")
             print(
                 f"{verb} {report.compressed} body(ies): {report.bytes_before:,} -> "
                 f"{report.bytes_after:,} bytes ({saved:,} saved)"
@@ -3546,7 +3556,7 @@ def _cmd_mail(args: argparse.Namespace, settings: dict) -> None:
                 print(f"{report.vectors_pending} message(s) wait for the vector stage")
             if report.held_back:
                 print(f"{report.held_back} message(s) held back because you opened them recently")
-            from intake import semantic_ocr  # noqa: PLC0415
+            from intake import file_links, semantic_ocr  # noqa: PLC0415
             from intake.db import init_db  # noqa: PLC0415
 
             ocr_conn = init_db(Path(settings.get("db_path") or _DEFAULT_DB))
@@ -3557,9 +3567,12 @@ def _cmd_mail(args: argparse.Namespace, settings: dict) -> None:
                     policy,
                     apply=args.apply,
                     delete_vectors=lambda keys: semantic_ocr.delete_ocr_vectors(cfg, keys),
+                    receipt_root=file_links.configured_receipt_root(settings),
                 )
             finally:
                 ocr_conn.close()
+            if ocr.restored:
+                print(f"{ocr.restored} retired scan(s) were opened again; their vectors return")
             if policy.delete and policy.ocr_vector_years:
                 print(
                     f"{'Retired' if ocr.applied else 'Would retire'} the search vectors of "

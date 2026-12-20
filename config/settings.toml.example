@@ -369,3 +369,14 @@ reports_dir = "reports"
 # # as long. Scans' OCR text is never archived (the pipeline reads it); with delete = true their
 # # search vectors are retired after this many years (0 = never) and return when you open the scan.
 # ocr_vector_years = 15
+# # A scan whose file is read through Snowbridge (File Browser or SMB) counts as opened: its
+# # last-read time on the share is used. A stray read only delays retirement. Turn off if a
+# # backup or indexer reads every file.
+# count_file_reads = true
+# # Between lossless compression and deletion: an opt-in lossy step. A body older than this is
+# # condensed to the text unique to the message (quoted replies, signatures, links dropped).
+# # Mail that has left the mailbox waits gone_wait_years longer; for mail still in Gmail the
+# # original stays there and opening the message restores it. Must come before the first stage.
+# lossy = false
+# condense_after_years = 3
+# gone_wait_years = 1

@@ -67,7 +67,8 @@ CREATE TABLE IF NOT EXISTS bodies (
     body TEXT NOT NULL,
     stored_at TEXT NOT NULL,
     codec TEXT NOT NULL DEFAULT 'none',
-    data BLOB
+    data BLOB,
+    condensed INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS access (
     source TEXT NOT NULL,
@@ -159,6 +160,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
         "bodies": (
             ("codec", "TEXT NOT NULL DEFAULT 'none'"),
             ("data", "BLOB"),
+            ("condensed", "INTEGER NOT NULL DEFAULT 0"),
         ),
         "messages": (("archive_stage", "INTEGER NOT NULL DEFAULT 0"),),
     }
@@ -577,15 +579,27 @@ def unpack_body(body: str, codec: str, data: bytes | None) -> str:
     return body
 
 
-def store_body(conn: sqlite3.Connection, gm_msgid: str, body: str, codec: str = "none") -> None:
+def store_body(
+    conn: sqlite3.Connection,
+    gm_msgid: str,
+    body: str,
+    codec: str = "none",
+    condensed: bool = False,
+) -> None:
     """Keep a message's readable body in this database (a local copy; the mailbox is untouched)."""
     text, data = pack_body(body[:MAX_STORED_BODY_CHARS], codec)
     conn.execute(
-        "INSERT INTO bodies (gm_msgid, body, stored_at, codec, data) VALUES (?, ?, ?, ?, ?) "
+        "INSERT INTO bodies (gm_msgid, body, stored_at, codec, data, condensed) "
+        "VALUES (?, ?, ?, ?, ?, ?) "
         "ON CONFLICT(gm_msgid) DO UPDATE SET body=excluded.body, stored_at=excluded.stored_at, "
-        "codec=excluded.codec, data=excluded.data",
-        (gm_msgid, text, _now(), codec, data),
+        "codec=excluded.codec, data=excluded.data, condensed=excluded.condensed",
+        (gm_msgid, text, _now(), codec, data, int(condensed)),
     )
+
+
+def is_condensed(conn: sqlite3.Connection, gm_msgid: str) -> bool:
+    row = conn.execute("SELECT condensed FROM bodies WHERE gm_msgid = ?", (gm_msgid,)).fetchone()
+    return bool(row and row["condensed"])
 
 
 def get_body(conn: sqlite3.Connection, gm_msgid: str) -> str | None:
