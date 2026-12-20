@@ -59,6 +59,11 @@ CREATE INDEX IF NOT EXISTS messages_uid ON messages(uid);
 CREATE INDEX IF NOT EXISTS messages_sent ON messages(sent_at DESC);
 CREATE INDEX IF NOT EXISTS messages_inbox ON messages(in_inbox, reviewed_at);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS bodies (
+    gm_msgid TEXT PRIMARY KEY,
+    body TEXT NOT NULL,
+    stored_at TEXT NOT NULL
+);
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
     subject, sender, sender_name, excerpt, summary,
     content='messages', content_rowid='rowid', tokenize='unicode61 remove_diacritics 2'
@@ -506,6 +511,33 @@ def body_text(payload: bytes, sr) -> str:
     return "\n".join(clean_body(plain or (html_to_text(html) if html else "")))
 
 
+MAX_STORED_BODY_CHARS = 1_000_000  # one message; anything longer is cut, never skipped
+
+
+def store_body(conn: sqlite3.Connection, gm_msgid: str, body: str) -> None:
+    """Keep a message's readable body in this database (a local copy; the mailbox is untouched)."""
+    conn.execute(
+        "INSERT INTO bodies (gm_msgid, body, stored_at) VALUES (?, ?, ?) "
+        "ON CONFLICT(gm_msgid) DO UPDATE SET body=excluded.body, stored_at=excluded.stored_at",
+        (gm_msgid, body[:MAX_STORED_BODY_CHARS], _now()),
+    )
+
+
+def get_body(conn: sqlite3.Connection, gm_msgid: str) -> str | None:
+    row = conn.execute("SELECT body FROM bodies WHERE gm_msgid = ?", (gm_msgid,)).fetchone()
+    return row["body"] if row else None
+
+
+def missing_bodies(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Messages still in the mailbox, small enough to fetch, with no stored body (newest first)."""
+    return conn.execute(
+        "SELECT m.* FROM messages m LEFT JOIN bodies b ON b.gm_msgid = m.gm_msgid "
+        "WHERE b.gm_msgid IS NULL AND m.gone = 0 AND m.uid > 0 AND m.size <= ? "
+        "ORDER BY m.sent_at DESC",
+        (MAX_FULL_FETCH_BYTES,),
+    ).fetchall()
+
+
 def _parse_message(payload: bytes, sr) -> dict:
     from intake.email_text import html_to_text  # noqa: PLC0415
     from intake.promo_digest import clean_body  # noqa: PLC0415
@@ -615,6 +647,8 @@ def sync(
             payload = sr.extract_fetch_payload(fetched) if status == "OK" else None
             if payload:
                 rec.update(_parse_message(payload, sr))
+                if attrs.size <= MAX_FULL_FETCH_BYTES:  # the whole message was fetched
+                    store_body(conn, attrs.gm_msgid, body_text(payload, sr))
             if not rec.get("sent_at") and attrs.internal_date:
                 with contextlib.suppress(ValueError):
                     rec["sent_at"] = (

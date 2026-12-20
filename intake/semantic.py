@@ -149,6 +149,35 @@ class MailboxBodies:
         return self._mailindex.body_text(payload, self._sr) if payload else None
 
 
+class CachedBodies:
+    """Bodies from the local copy first; the mailbox (if any) only for what is not stored yet.
+
+    A body read from the mailbox is stored, so each message is fetched at most once and stays
+    readable after it leaves the mailbox."""
+
+    def __init__(self, conn: sqlite3.Connection, mailbox: MailboxBodies | None = None) -> None:
+        self._conn = conn
+        self._mailbox = mailbox
+        self.fetched = 0
+
+    def close(self) -> None:
+        if self._mailbox is not None:
+            self._mailbox.close()
+
+    def get(self, row: sqlite3.Row) -> str | None:
+        from intake import mailindex  # noqa: PLC0415
+
+        stored = mailindex.get_body(self._conn, row["gm_msgid"])
+        if stored is not None or self._mailbox is None:
+            return stored
+        body = self._mailbox.get(row)
+        if body is not None:
+            mailindex.store_body(self._conn, row["gm_msgid"], body)
+            self._conn.commit()
+            self.fetched += 1
+        return body
+
+
 def embed(texts: list[str], cfg: SemanticConfig) -> list[list[float]]:
     """Embed texts with the local Ollama model; raises SemanticError if it cannot."""
     request = urllib.request.Request(

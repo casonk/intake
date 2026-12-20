@@ -130,3 +130,59 @@ def test_gone_message_keeps_its_full_body_vectors(index):
     result = semantic.embed_index(conn, cfg, bodies=FakeBodies({}))
     assert result.embedded == 0  # not downgraded to its excerpt
     assert semantic.search(conn, cfg, "job", limit=1)[0].gm_msgid == "m1"
+
+
+def test_bodies_are_kept_locally_and_read_from_the_mailbox_at_most_once(tmp_path):
+    from intake import mailindex
+
+    conn = mailindex.connect(tmp_path / "m.db")
+    for msgid, uid, size, gone in (
+        ("1", 1, 100, 0),
+        ("2", 2, 100, 0),
+        ("3", 3, 100, 1),
+        ("4", 4, 900_000, 0),
+    ):
+        conn.execute(
+            "INSERT INTO messages (gm_msgid, uid, sender, subject, excerpt, size, gone, "
+            "sent_at, first_indexed_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (msgid, uid, "a@x.com", f"s{msgid}", "ex", size, gone, f"2026-01-0{uid}", "t", "t"),
+        )  # fmt: skip
+    conn.commit()
+    # only live messages small enough to fetch are wanted
+    assert [r["gm_msgid"] for r in mailindex.missing_bodies(conn)] == ["2", "1"]
+
+    class Mailbox:
+        calls = 0
+
+        def get(self, row):
+            Mailbox.calls += 1
+            return f"body {row['gm_msgid']}" if row["gm_msgid"] == "1" else None
+
+        def close(self):
+            pass
+
+    cached = semantic.CachedBodies(conn, Mailbox())
+    rows = {r["gm_msgid"]: r for r in conn.execute("SELECT * FROM messages")}
+    assert cached.get(rows["1"]) == "body 1" and cached.get(rows["1"]) == "body 1"
+    assert Mailbox.calls == 1  # the second read came from the local copy
+    assert cached.get(rows["2"]) is None  # unreadable: nothing is stored for it
+    assert mailindex.get_body(conn, "1") == "body 1" and mailindex.get_body(conn, "2") is None
+    assert [r["gm_msgid"] for r in mailindex.missing_bodies(conn)] == ["2"]
+    # with no mailbox at all, a stored body still serves
+    offline = semantic.CachedBodies(conn, None)
+    assert offline.get(rows["1"]) == "body 1" and offline.get(rows["2"]) is None
+
+
+def test_a_stored_body_is_what_gets_embedded_and_shown(tmp_path, monkeypatch):
+    from intake import mailindex, semantic_show
+
+    conn = mailindex.connect(tmp_path / "m.db")
+    conn.execute(
+        "INSERT INTO messages (gm_msgid, uid, sender, subject, excerpt, gone, first_indexed_at, "
+        "updated_at) VALUES ('9',9,'a@x.com','s','short excerpt',1,'t','t')"
+    )
+    mailindex.store_body(conn, "9", "the whole saved message")
+    conn.commit()
+    record = semantic_show.show_mail(conn, "9", bodies=None)  # gone, no mailbox: still full
+    assert record["text"] == "the whole saved message" and record["text_origin"] == "stored"
+    assert record["notes"] == ["This message has left the mailbox; this is the copy saved locally."]
