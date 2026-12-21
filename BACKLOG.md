@@ -10,6 +10,7 @@ Mark items `[x]` when complete and move them to Done.
 
 ## Pending
 
+- [ ] [codecov:2026-12-20] **Raise patch coverage on PR #77: 25.6757% patched, 55 changed lines have no test coverage.** Files: intake/cli.py (38 missing, 2.56%), intake/semantic.py (15 missing, 21.05%), intake/mailindex.py (1 missing, 90%), intake/semantic_show.py (1 missing, 83.33%). Add tests for the uncovered lines. (codecov-pr:77, https://github.com/casonk/intake/pull/77#issuecomment-7883001232)
 - [ ] [bug-sweep:2026-11-29] **Medium — reconcile partial IMAP label moves instead of claiming no change.**
   Filing first adds the destination label and then separately removes Inbox/old labels
   (`intake/mail_actions.py:118-145`); if the second STORE fails, Gmail has changed while the local index remains stale and
