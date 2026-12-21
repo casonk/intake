@@ -10,6 +10,10 @@ Mark items `[x]` when complete and move them to Done.
 
 ## Pending
 
+- [ ] [codecov:2026-12-20] **Raise patch coverage on PR #75: 41.1111% patched, 53 changed lines have no test coverage.** Files: intake/cli.py (51 missing, 1.92%), intake/semantic_show.py (2 missing, 94.59%). Add tests for the uncovered lines. (codecov-pr:75, https://github.com/casonk/intake/pull/75#issuecomment-7882891916)
+- [ ] [codecov:2026-12-19] **Raise patch coverage on PR #68: 7.94979% patched, 220 changed lines have no test coverage.** Files: intake/semantic.py (142 missing, 0%), intake/job_search_mail.py (50 missing, 18.03%), intake/cli.py (26 missing, 0%), intake/inbox_triage.py (2 missing, 80%). Add tests for the uncovered lines. (codecov-pr:68, https://github.com/casonk/intake/pull/68#issuecomment-7863068283)
+- [ ] [codecov:2026-11-25] **Raise patch coverage on PR #59: 89.7436% patched, 4 changed lines have no test coverage.** Files: intake/cli.py (2 missing, 0%), intake/promo_digest.py (2 missing, 94.59%). Add tests for the uncovered lines. (codecov-pr:59, https://github.com/casonk/intake/pull/59#issuecomment-7155186079)
+- [ ] [codecov:2026-11-24] **Raise patch coverage on PR #43: 88.4615% patched, 21 changed lines have no test coverage.** Files: intake/email_finance.py (11 missing, 90%), intake/email.py (10 missing, 85.5%). Add tests for the uncovered lines. (codecov-pr:43, https://github.com/casonk/intake/pull/43#issuecomment-7126811880)
 - [ ] [codecov:2026-12-20] **Raise patch coverage on PR #77: 25.6757% patched, 55 changed lines have no test coverage.** Files: intake/cli.py (38 missing, 2.56%), intake/semantic.py (15 missing, 21.05%), intake/mailindex.py (1 missing, 90%), intake/semantic_show.py (1 missing, 83.33%). Add tests for the uncovered lines. (codecov-pr:77, https://github.com/casonk/intake/pull/77#issuecomment-7883001232)
 - [ ] [bug-sweep:2026-11-29] **Medium — reconcile partial IMAP label moves instead of claiming no change.**
   Filing first adds the destination label and then separately removes Inbox/old labels
