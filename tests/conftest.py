@@ -6,6 +6,9 @@ import pytest
 import toml
 
 from intake.purchaser import register_purchaser_aliases
+from tests import fake_qdrant
+
+fake_qdrant.install()
 
 # Purchaser-alias test data follows the same local-config convention as
 # config/settings.toml / config/categories.toml: real name-condensation data

@@ -218,3 +218,10 @@ def test_html_embeds_the_source_inertly_for_the_vendored_engine():
     assert "<" not in raw and json.loads(raw) == digest
     assert page.count("</script>") == 4  # source + marked + purify + render-md, none injected
     assert "script-src 'self'" in page and "<img" not in page
+
+
+def test_a_list_followed_by_a_blank_line_and_heading_is_closed():
+    from intake import promo_digest
+
+    html = promo_digest.render_html("# Title\n\n- one\n\n## Next\n- two\nplain\n")
+    assert html.count("<ul>") == html.count("</ul>") == 2
