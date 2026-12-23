@@ -186,7 +186,7 @@ def test_serve_reports_enforces_on_loopback_and_on_wider_binds_only_with_known_n
 ):
     from intake import web
 
-    monkeypatch.setattr(web, "ThreadingHTTPServer", _CapturingServer)
+    monkeypatch.setattr(web, "_Server", _CapturingServer)
     web.serve_reports(tmp_path, host="127.0.0.1", port=1)
     assert _CapturingServer.handler.keywords["enforce_host"] is True
     web.serve_reports(tmp_path, host="::1", port=1)

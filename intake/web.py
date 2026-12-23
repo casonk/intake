@@ -37,6 +37,11 @@ BENCHMARK_HEADER_VALUE = "synthetic-v1"
 BENCHMARK_PATH = "/api/benchmark/mail-review"
 
 
+class _Server(ThreadingHTTPServer):
+    # The default backlog of 5 is smaller than the upload page's 10 simultaneous files.
+    request_queue_size = 32
+
+
 def with_chrome(document: bytes) -> bytes:
     """Add the portfolio top bar script to a generated report page, which may predate it."""
     if CHROME_TAG in document:
@@ -277,7 +282,7 @@ def serve_reports(
         mail_app=mail_app,
         upload_app=upload_app,
     )
-    httpd = ThreadingHTTPServer((host, port), handler)
+    httpd = _Server((host, port), handler)
     print(f"intake web : http://{host}:{port}/")
     print(f"report dir : {output_dir}")
     if mail_app:
