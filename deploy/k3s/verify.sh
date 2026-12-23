@@ -106,7 +106,7 @@ if [ -z "$envs" ]; then ok "no environment variables or Secrets are passed in"; 
 
 # 6. Another pod cannot reach it, so only the daemon's own machine can send it documents.
 kubectl -n default run intake-extractor-peer --restart=Never --image=docker.io/library/busybox:1.37 --command -- \
-  sh -c "wget -T4 -qO- http://$IP:5455/healthz && echo REACHED || echo BLOCKED" >/dev/null 2>&1
+  sh -c "wget -T4 -qO- http://$IP:5455/healthz 2>/dev/null && echo REACHED || echo BLOCKED" >/dev/null 2>&1
 for _ in $(seq 1 30); do [ "$(kubectl -n default get pod intake-extractor-peer -o jsonpath='{.status.phase}' 2>/dev/null)" = Succeeded ] && break; sleep 2; done
 peer="$(kubectl -n default logs intake-extractor-peer 2>/dev/null | tail -1)"
 case "$peer" in BLOCKED) ok "another pod cannot reach it" ;; REACHED) bad "another pod reached the sandbox" ;; *) bad "peer test did not run (got: ${peer:-nothing})" ;; esac
