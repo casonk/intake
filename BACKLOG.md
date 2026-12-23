@@ -30,6 +30,7 @@ Mark items `[x]` when complete and move them to Done.
 
 ## Done
 
+- [x] [manual:2026-12-23] **Run CI jobs only when relevant files change.** Jobs are skipped when a change cannot affect them (rules in `ci.yml`).
 - [x] [bug-sweep:2026-12-22] Reject non-finite and negative inbox wait settings (done: configuration error before any upload is touched; corrupt >= settle kept).
 - [x] [bug-sweep:2026-12-20] Reject malformed `finance_labels` (done: non-empty list of strings required; unreadable stored labels are never condensed).
 - [x] [bug-sweep:2026-11-29] Reconcile partial IMAP label moves (done: confirmed STOREs are mirrored and the page reports a partial change).
