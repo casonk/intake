@@ -6,6 +6,7 @@ read, moved or reported as corrupt until its size, timestamps and inode have sta
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -17,13 +18,28 @@ DEFAULT_BROKEN_SECONDS = 600.0
 DEFAULT_POLL_SECONDS = 10
 
 
+class InboxConfigError(ValueError):
+    """A wait setting is not usable."""
+
+
+def _wait_setting(settings: dict, key: str, default: float) -> float:
+    raw = settings.get(key, default)
+    try:
+        value = math.nan if isinstance(raw, bool) else float(raw)
+    except (TypeError, ValueError, OverflowError):
+        value = math.nan
+    if not (math.isfinite(value) and value >= 0):
+        raise InboxConfigError(f"{key} must be a finite number of seconds, 0 or more; got {raw!r}")
+    return value
+
+
 def settle_seconds(settings: dict) -> float:
-    return float(settings.get("inbox_settle_seconds", DEFAULT_SETTLE_SECONDS))
+    return _wait_setting(settings, "inbox_settle_seconds", DEFAULT_SETTLE_SECONDS)
 
 
 def broken_seconds(settings: dict) -> float:
     return max(
-        float(settings.get("inbox_corrupt_after_seconds", DEFAULT_BROKEN_SECONDS)),
+        _wait_setting(settings, "inbox_corrupt_after_seconds", DEFAULT_BROKEN_SECONDS),
         settle_seconds(settings),
     )
 

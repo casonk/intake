@@ -49,6 +49,7 @@ Mark items `[x]` when complete and move them to Done.
 
 ## Done
 
+- [x] [bug-sweep:2026-12-22] Reject non-finite and negative inbox wait settings (done: configuration error before any upload is touched; corrupt >= settle kept).
 - [x] [manual:2026-11-03] Limit reply handling and all outgoing mail to `[email].allowed_addresses` (fails closed; untrusted replies are recorded as `reply-untrusted`).
 - [x] [manual:2026-11-03] Make a failing or key-less OpenAI translation fall back to local OCR and the local translation model (fixes `translation_provider = "openai"` silently translating nothing at ingest).
 - [x] [manual:2026-06-15] Extract the file-inbox document routing pipeline from `intake/cli.py` into a dedicated module so `process` and daemon ingestion share one implementation for duplicate handling, OCR, document-type routing, moves, sidecars, DB writes, notifications, and finance events.

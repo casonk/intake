@@ -58,6 +58,17 @@ def _intake_receipt_files(receipt_dir: Path) -> list[Path]:
     return inbox_files(receipt_dir)
 
 
+def _inbox_waits(settings: dict) -> tuple[float, float]:
+    """``(settle, corrupt_after)`` seconds; exit before any upload is touched when unusable."""
+    from intake import inbox_watch
+
+    try:
+        return inbox_watch.settle_seconds(settings), inbox_watch.broken_seconds(settings)
+    except inbox_watch.InboxConfigError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+
 def _require_inbox(receipt_dir: Path) -> None:
     """Exit when *receipt_dir* has no inbox folder."""
     from intake.inbox_paths import INBOX_DIRNAME, inbox_dirs
@@ -1730,10 +1741,8 @@ def _cmd_process(args: argparse.Namespace, settings: dict) -> None:
     from intake import inbox_watch
 
     watch = inbox_watch.AgeWatch()
-    broken_after = inbox_watch.broken_seconds(settings)
-    receipt_files, waiting = inbox_watch.split_settled(
-        receipt_files, watch, inbox_watch.settle_seconds(settings), broken_after
-    )
+    settle, broken_after = _inbox_waits(settings)
+    receipt_files, waiting = inbox_watch.split_settled(receipt_files, watch, settle, broken_after)
     for p in waiting:
         print(f"  Waiting: {p.name} changed too recently; run again shortly.")
 
@@ -3973,8 +3982,7 @@ def _process_inbox(
     from intake import inbox_watch
 
     quiet = watch or inbox_watch.AgeWatch()
-    settle = inbox_watch.settle_seconds(settings)
-    broken_after = inbox_watch.broken_seconds(settings)
+    settle, broken_after = _inbox_waits(settings)
     pdfs, _waiting = inbox_watch.split_settled(pdfs, quiet, settle, broken_after)
 
     corrupt = [p for p in pdfs if p.stat().st_size == 0 or _is_unreadable_receipt_image(p)]
@@ -4074,9 +4082,7 @@ def _cmd_daemon(args: argparse.Namespace, settings: dict) -> None:
 
     from intake import inbox_watch
 
-    watch = inbox_watch.InboxWatch(
-        inbox_watch.settle_seconds(settings), inbox_watch.broken_seconds(settings)
-    )
+    watch = inbox_watch.InboxWatch(*_inbox_waits(settings))
 
     def _inbox_pass(label: str) -> None:
         ok, err = _process_inbox(settings, db_path, notified_corrupt=notified_corrupt, watch=watch)

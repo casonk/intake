@@ -51,7 +51,7 @@ image carries it.
 A new file in `inbox/` (or its old name, `intake/`) is logged and then left alone until its size, timestamps and inode have not changed for
 `inbox_settle_seconds` (default 120); every change restarts the wait. The daemon checks every 10 seconds. A still and
 video with the same name (a Live Photo) wait for each other. An empty or unreadable file is reported as a corrupt
-upload only after `inbox_corrupt_after_seconds` (default 600). `intake process` cannot watch a file, so it skips any
+upload only after `inbox_corrupt_after_seconds` (default 600). Both must be finite numbers, 0 or more. `intake process` cannot watch a file, so it skips any
 that changed within the same windows. A stall longer than the window can still pass for a finished upload.
 
 ## Parsing untrusted files in a sandbox (optional)
