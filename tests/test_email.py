@@ -1134,7 +1134,7 @@ def test_intake_generated_reply_link_is_not_treated_as_user_reply():
         "Receipt: 20260427_1121.pdf\n"
         "Merchant: ac tire & service center\n"
         "Total: unknown\n"
-        "Link: https://files.snowbridge.internal/files/receipt/general/20260427_1121.pdf"
+        "Link: https://files.snowbridge.internal/files/intake/general/20260427_1121.pdf"
     )
 
     assert _is_intake_generated_message(msg) is True
@@ -1190,7 +1190,7 @@ def test_reply_requests_file_link_ignores_generated_link_reply_body():
         "Receipt: 20260427_1121.pdf\n"
         "Merchant: ac tire & service center\n"
         "Total: unknown\n"
-        "Link: https://files.snowbridge.internal/files/receipt/general/20260427_1121.pdf"
+        "Link: https://files.snowbridge.internal/files/intake/general/20260427_1121.pdf"
     )
     assert _reply_requests_file_link(note) is False
 
@@ -1748,7 +1748,7 @@ def test_fetch_receipts_files_internal_reply_link_to_notify_label(db, tmp_path):
         "Receipt: 20260409_1707.pdf\n"
         "Merchant: kroger\n"
         "Total: $32.98\n"
-        "Link: https://files.snowbridge.internal/files/receipt/grocery/kroger/20260409_1707.pdf"
+        "Link: https://files.snowbridge.internal/files/intake/grocery/kroger/20260409_1707.pdf"
     )
     payload = message.as_bytes()
     read_uids: list[int] = []
@@ -2303,7 +2303,7 @@ def test_upsert_html_receipt_writes_snowbridge_email_artifact(db, tmp_path, monk
     assert row is not None
     assert row["receipt_dir"] == "email/general"
     assert sent_links == [
-        "https://files.snowbridge.internal/files/receipt/email/general/email_30999_INBOX.txt"
+        "https://files.snowbridge.internal/files/intake/email/general/email_30999_INBOX.txt"
     ]
 
 

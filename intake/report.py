@@ -14,12 +14,13 @@ from urllib.parse import quote, urlsplit, urlunsplit
 from jinja2 import BaseLoader, Environment
 
 from intake.certification import receipt_certifications_from_dicts, receipt_certifications_to_dicts
+from intake.inbox_paths import INBOX_DIRNAME
 from intake.notify import format_money
 from intake.parse import receipt_items_from_dicts, receipt_items_to_dicts
 from intake.staff import receipt_staff_from_dicts, receipt_staff_to_dicts
 
 _DEFAULT_FILEBROWSER_BASE_URL = "https://files.snowbridge.internal"
-_DEFAULT_FILEBROWSER_RECEIPT_ROOT = "receipt"
+_DEFAULT_FILEBROWSER_RECEIPT_ROOT = "intake"
 
 _REPORT_TEMPLATE_ROOT = files("intake.templates.report")
 
@@ -1296,7 +1297,7 @@ def _build_report_view(
         is_dir=True,
     )
     intake_uri = _filebrowser_uri(
-        "intake",
+        INBOX_DIRNAME,
         base_url=filebrowser_base_url,
         root_path=filebrowser_receipt_root,
         is_dir=True,
@@ -1323,9 +1324,13 @@ def _build_report_view(
             ),
             "itemization_attempted": itemization_attempted,
             "receipt_root_uri": receipt_root_uri,
-            "receipt_root_markdown": _markdown_link("receipt/", receipt_root_uri),
+            "receipt_root_markdown": _markdown_link(
+                f"{filebrowser_receipt_root}/", receipt_root_uri
+            ),
             "intake_uri": intake_uri,
-            "intake_markdown": _markdown_link("receipt/intake/", intake_uri),
+            "intake_markdown": _markdown_link(
+                f"{filebrowser_receipt_root}/{INBOX_DIRNAME}/", intake_uri
+            ),
             "merchant_directory_html_path": "merchants/index.html",
             "merchant_directory_md_path": "merchants/index.md",
             "model_directory_html_path": "models/index.html",

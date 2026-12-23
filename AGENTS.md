@@ -2,10 +2,10 @@
 
 ## Purpose
 
-`intake` processes incoming receipt PDF scans from a snowbridge SMB share into a structured SQLite database and Markdown/HTML summary reports.
+`intake` is an automated mobile drop folder on the snowbridge share: whatever is uploaded to its inbox is read, filed into the right folder, and indexed in SQLite, with Markdown/HTML reports. Receipts are one kind among letters, cards, payments, documents, photos and videos.
 
-- **Receipt source**: `/mnt/snowbridge/receipts/` (snowbridge SMB share)
-- **Inbox**: `intake/` subfolder where new PDFs land, named `YYYYMMDD_HHMM.pdf`
+- **Intake folder**: the `intake/` folder of the snowbridge SMB share (`receipt_dir` in settings)
+- **Inbox**: its `inbox/` subfolder, where new uploads land (the old name `intake/` is still watched); a file is processed once it stops changing
 - **Categories**: `auto`, `edu`, `gas-station`, `general`, `grocery`, `moto`, `office`, `outdoor`, `pc`, `pharmacy`, `phone`, `sw`, `weed` — each supports subcategories (e.g. `grocery/supermarket`)
 
 ## Key Entry Points
@@ -22,7 +22,7 @@ intake audit     # list intake PDFs without processing
 
 ```bash
 cp config/settings.toml.example config/settings.toml
-# Set receipt_dir to your local snowbridge mount path
+# Set receipt_dir to the intake folder on your local snowbridge mount
 ```
 
 `config/settings.toml` is gitignored — never commit it. Same for `data/` and `reports/`.
@@ -32,7 +32,7 @@ cp config/settings.toml.example config/settings.toml
 1. **OCR** (`intake/ocr.py`): pdfplumber text extraction, pytesseract fallback for image-only pages
 2. **Parse** (`intake/parse.py`): extract date (from filename), merchant (first OCR line), total (last Total/Amount Due match)
 3. **Classify** (`intake/classify.py`): keyword rules from `config/categories.toml` (gitignored; copy from `config/categories.toml.example`); subcategory keywords checked first; returns `"category"` or `"category/subcategory"`; falls back to `general`
-4. **Move**: PDF moves from `intake/` to the matched category folder; a `<stem>.intake.json` sidecar is written alongside it
+4. **Move**: the file moves from `inbox/` to the matched category folder; a `<stem>.intake.json` sidecar is written alongside it
 5. **DB** (`intake/db.py`): upsert into `data/intake.db` (SQLite)
 6. **Backfill** (`intake backfill`): walks all category folders, skips PDFs that already have a sidecar, OCRs and upserts the rest — use this to onboard receipts that pre-date the pipeline
 6. **Report** (`intake/report.py`): Jinja2-rendered Markdown + HTML to `reports/`
@@ -55,7 +55,7 @@ Shared utility repos available for integration:
 - `./util-repos/nordility` — NordVPN CLI/API automation
 - `./util-repos/shock-relay` — external messaging (Signal, Telegram, SMS, Gmail)
 - `./util-repos/short-circuit` — WireGuard VPN setup and configuration
-- `./util-repos/snowbridge` — SMB-based file sharing — **receipt source for this repo**
+- `./util-repos/snowbridge` — SMB-based file sharing — **hosts the intake folder**
 - `./util-repos/dyno-lab` — unified test bench utilities — fixtures, subprocess/HTTP/env mocks, schema validation, smoke scaffolding, and pytest markers/fixtures
 - A private downstream finance repository consumes aggregated spend data from this repo; record its path in `REFS-LOCAL.md` and `config/downstream-repos.local.toml`, not in tracked files
 

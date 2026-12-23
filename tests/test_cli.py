@@ -371,7 +371,7 @@ def test_install_clockwork_manifest_writes_units_when_clockwork_is_available(mon
 
     unit_path = home / ".config" / "systemd" / "user" / "intake-daemon.service"
     unit = unit_path.read_text(encoding="utf-8")
-    assert "Description=intake receipt processor daemon" in unit
+    assert "Description=intake drop-folder daemon" in unit
     assert "StartLimitIntervalSec=0" in unit
     assert "ExecStart=/bin/bash -lc" in unit
     assert f'export PYTHONPATH="{cli._REPO_ROOT}${{PYTHONPATH:+:$PYTHONPATH}}"; ' in unit
