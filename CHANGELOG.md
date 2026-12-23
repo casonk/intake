@@ -2,6 +2,7 @@
 
 ### Changed
 - CI: jobs are skipped when a change cannot affect them (rules in `ci.yml`).
+- Fix: the K3s peer isolation check could report "peer test did not run" for a blocked peer, depending on log line order.
 
 - Fix: a negative, non-finite or malformed `inbox_settle_seconds` or `inbox_corrupt_after_seconds` is now a configuration error instead of letting partial uploads be processed.
 - Fix: `[mail_archive] finance_labels` must be a non-empty list of label names (a string silently stopped finance mail being recognised), and mail whose stored labels are unreadable is never condensed.
