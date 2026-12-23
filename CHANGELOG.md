@@ -1,6 +1,7 @@
 ## Unreleased
 
 - Fix: a negative, non-finite or malformed `inbox_settle_seconds` or `inbox_corrupt_after_seconds` is now a configuration error instead of letting partial uploads be processed.
+- Fix: `[mail_archive] finance_labels` must be a non-empty list of label names (a string silently stopped finance mail being recognised), and mail whose stored labels are unreadable is never condensed.
 - Upload from the web: `intake serve` has an `/upload` page that sends files (up to 10 at a time) straight into the inbox. A file appears there only once it has arrived complete (a broken transfer leaves nothing), its contents are checked against its type, nothing is overwritten, and the page says for each file whether it was received. On by default; `[web] uploads = false` turns it off.
 - Intake is described as what it has become: an automated mobile drop folder that files what you put in it. The inbox subfolder of `receipt_dir` is now `inbox/` (the old `intake/` name is still watched), and File Browser links default to the `intake` folder (`receipt` while `receipt_dir` still has that name).
 - Inbox files are processed only once they have stopped changing (`inbox_settle_seconds`, default 120), and an empty or unreadable file is reported as a corrupt upload only after `inbox_corrupt_after_seconds` (default 600), so uploads in progress are no longer moved or flagged.

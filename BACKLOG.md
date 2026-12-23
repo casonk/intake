@@ -22,14 +22,6 @@ Mark items `[x]` when complete and move them to Done.
 - [ ] [codecov:2026-11-25] **Raise patch coverage on PR #59: 89.7436% patched, 4 changed lines have no test coverage.** Files: intake/cli.py (2 missing, 0%), intake/promo_digest.py (2 missing, 94.59%). Add tests for the uncovered lines. (codecov-pr:59, https://github.com/casonk/intake/pull/59#issuecomment-7155186079)
 - [ ] [codecov:2026-11-24] **Raise patch coverage on PR #43: 88.4615% patched, 21 changed lines have no test coverage.** Files: intake/email_finance.py (11 missing, 90%), intake/email.py (10 missing, 85.5%). Add tests for the uncovered lines. (codecov-pr:43, https://github.com/casonk/intake/pull/43#issuecomment-7126811880)
 - [ ] [codecov:2026-12-20] **Raise patch coverage on PR #77: 25.6757% patched, 55 changed lines have no test coverage.** Files: intake/cli.py (38 missing, 2.56%), intake/semantic.py (15 missing, 21.05%), intake/mailindex.py (1 missing, 90%), intake/semantic_show.py (1 missing, 83.33%). Add tests for the uncovered lines. (codecov-pr:77, https://github.com/casonk/intake/pull/77#issuecomment-7883001232)
-- [ ] [bug-sweep:2026-12-20] **Medium — reject malformed `finance_labels` before lossy mail archiving.**
-  `policy_from()` accepts a string and turns it into one-character labels
-  (`intake/mail_archive.py:127-135`), so a plausible `finance_labels = "intake/processed"`
-  setting silently stops `_is_finance()` from recognizing receipts and payment mail
-  (`intake/mail_archive.py:193-200`). Those messages can then be irreversibly condensed at the
-  shorter general-mail age instead of `finance_condense_years`. Require a non-empty array of
-  non-empty label strings and add regression tests for string/empty/malformed values; malformed
-  stored label JSON should also fail safely instead of aborting the archive run.
 - [ ] [bug-sweep:2026-11-29] **Medium — reconcile partial IMAP label moves instead of claiming no change.**
   Filing first adds the destination label and then separately removes Inbox/old labels
   (`intake/mail_actions.py:118-145`); if the second STORE fails, Gmail has changed while the local index remains stale and
@@ -50,6 +42,7 @@ Mark items `[x]` when complete and move them to Done.
 ## Done
 
 - [x] [bug-sweep:2026-12-22] Reject non-finite and negative inbox wait settings (done: configuration error before any upload is touched; corrupt >= settle kept).
+- [x] [bug-sweep:2026-12-20] Reject malformed `finance_labels` (done: non-empty list of strings required; unreadable stored labels are never condensed).
 - [x] [manual:2026-11-03] Limit reply handling and all outgoing mail to `[email].allowed_addresses` (fails closed; untrusted replies are recorded as `reply-untrusted`).
 - [x] [manual:2026-11-03] Make a failing or key-less OpenAI translation fall back to local OCR and the local translation model (fixes `translation_provider = "openai"` silently translating nothing at ingest).
 - [x] [manual:2026-06-15] Extract the file-inbox document routing pipeline from `intake/cli.py` into a dedicated module so `process` and daemon ingestion share one implementation for duplicate handling, OCR, document-type routing, moves, sidecars, DB writes, notifications, and finance events.

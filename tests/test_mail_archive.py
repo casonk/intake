@@ -455,3 +455,33 @@ def test_finance_mail_is_condensed_later_than_the_rest(tmp_path):
         )
     with pytest.raises(mail_archive.ArchiveError):  # with delete on, it must precede stage one
         mail_archive.policy_from({"mail_archive": {"delete": True, "lossy": True}})
+
+
+@pytest.mark.parametrize(
+    "value", ["intake/processed", "", [], [""], ["  "], [1], ["ok", None], 5, {"a": 1}]
+)
+def test_malformed_finance_labels_are_refused(value):
+    with pytest.raises(mail_archive.ArchiveError, match="finance_labels"):
+        mail_archive.policy_from({"mail_archive": {"finance_labels": value}})
+
+
+@pytest.mark.parametrize("stored", ["not json", "5", "null", '"intake/processed"', "[1", "{}"])
+def test_unreadable_stored_labels_are_never_condensed(tmp_path, stored):
+    conn = mailindex.connect(tmp_path / "idx.db")
+    body = "A line of the message that matters.\n> quoted\n" * 20
+    mailindex.upsert(
+        conn,
+        {"gm_msgid": "1", "uid": 1, "sent_at": "2000-01-01T00:00:00+00:00", "labels": []},
+    )
+    mailindex.store_body(conn, "1", body)
+    conn.execute("UPDATE messages SET labels=?", (stored,))
+    conn.commit()
+    policy = mail_archive.policy_from({"mail_archive": {"lossy": True}})
+
+    report = mail_archive.run(conn, policy, apply=True, now=NOW)
+
+    assert report.condensed == 0
+    row = conn.execute("SELECT body, codec, data, condensed FROM bodies").fetchone()
+    assert not row["condensed"]
+    assert "> quoted" in mailindex.unpack_body(row["body"], row["codec"], row["data"])
+    conn.close()
