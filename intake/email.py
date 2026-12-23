@@ -44,6 +44,7 @@ from intake.email_provider import (
     select_mailbox,
 )
 from intake.email_text import html_to_text as _html_to_text
+from intake.inbox_paths import INBOX_DIRNAME
 from intake.translation import maybe_translate_receipt
 
 _DEFAULT_RECEIPT_SENDER_HINTS = (
@@ -138,7 +139,7 @@ def fetch_receipts(
 ) -> FetchResult:
     """Connect to Gmail, find receipt emails, save PDFs + process HTML bodies.
 
-    PDF attachments are saved to ``receipt_dir/intake/`` for normal backfill.
+    PDF attachments are saved to ``receipt_dir/inbox/`` for normal processing.
     HTML inline receipts are parsed and upserted into the DB directly.
     Raw RFC822 messages for handled receipts are archived under the receipt root.
     Successfully processed emails are marked read and moved to the processed label.
@@ -155,7 +156,7 @@ def fetch_receipts(
     config = sr.load_config(shock_config_path)
 
     receipt_dir = Path(settings["receipt_dir"])
-    inbox_dir = receipt_dir / "intake"
+    inbox_dir = receipt_dir / INBOX_DIRNAME
     inbox_dir.mkdir(parents=True, exist_ok=True)
 
     processed_label = email_cfg.get("processed_label", "intake/processed")

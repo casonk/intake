@@ -8,7 +8,9 @@ from urllib.parse import quote, urlsplit, urlunsplit
 from intake.media import is_supported_receipt
 
 DEFAULT_FILEBROWSER_BASE_URL = "https://files.snowbridge.internal"
-DEFAULT_FILEBROWSER_RECEIPT_ROOT = "receipt"
+DEFAULT_FILEBROWSER_RECEIPT_ROOT = "intake"
+# The folder's name before it became the intake dropbox; links follow it until the folder is renamed.
+LEGACY_FILEBROWSER_RECEIPT_ROOT = "receipt"
 _COMPANION_ARTIFACT_SUFFIXES = {
     "ocr": ".ocr.txt",
     "sidecar_json": ".intake.json",
@@ -30,6 +32,8 @@ def configured_filebrowser_receipt_root(settings: dict) -> str:
     report_links_cfg = settings.get("report_links", {})
     if isinstance(report_links_cfg, dict) and report_links_cfg.get("filebrowser_receipt_root"):
         return str(report_links_cfg["filebrowser_receipt_root"]).strip()
+    if Path(str(settings.get("receipt_dir") or "")).name == LEGACY_FILEBROWSER_RECEIPT_ROOT:
+        return LEGACY_FILEBROWSER_RECEIPT_ROOT
     return DEFAULT_FILEBROWSER_RECEIPT_ROOT
 
 

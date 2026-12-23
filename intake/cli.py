@@ -51,21 +51,42 @@ def _repo_relative_path(value: str | Path) -> Path:
     return (_REPO_ROOT / path).resolve()
 
 
-def _intake_receipt_files(intake_dir: Path) -> list[Path]:
-    """Return supported receipt files waiting in the intake folder."""
-    from intake.media import iter_supported_receipt_files
+def _intake_receipt_files(receipt_dir: Path) -> list[Path]:
+    """Return supported files waiting in the inbox."""
+    from intake.inbox_paths import inbox_files
 
-    return iter_supported_receipt_files(intake_dir)
+    return inbox_files(receipt_dir)
+
+
+def _inbox_waits(settings: dict) -> tuple[float, float]:
+    """``(settle, corrupt_after)`` seconds; exit before any upload is touched when unusable."""
+    from intake import inbox_watch
+
+    try:
+        return inbox_watch.settle_seconds(settings), inbox_watch.broken_seconds(settings)
+    except inbox_watch.InboxConfigError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+
+def _require_inbox(receipt_dir: Path) -> None:
+    """Exit when *receipt_dir* has no inbox folder."""
+    from intake.inbox_paths import INBOX_DIRNAME, inbox_dirs
+
+    if not inbox_dirs(receipt_dir):
+        print(f"ERROR: inbox not found: {receipt_dir / INBOX_DIRNAME}", file=sys.stderr)
+        sys.exit(1)
 
 
 def _tracked_receipt_files(receipt_dir: Path) -> list[Path]:
     """Return supported tracked receipt files outside intake/exhaust."""
+    from intake.inbox_paths import UNFILED_DIRNAMES
     from intake.media import rglob_supported_receipt_files
 
     return [
         path
         for path in rglob_supported_receipt_files(receipt_dir)
-        if path.relative_to(receipt_dir).parts[0] not in ("intake", "exhaust")
+        if path.relative_to(receipt_dir).parts[0] not in UNFILED_DIRNAMES
         and len(path.relative_to(receipt_dir).parts) >= 2
     ]
 
@@ -1060,9 +1081,9 @@ def _collapse_intake_live_photo_duplicates(
 
     from intake.media import is_image_receipt, is_video_receipt
 
-    stem_groups: dict[str, list[Path]] = defaultdict(list)
+    stem_groups: dict[tuple[Path, str], list[Path]] = defaultdict(list)
     for path in receipt_files:
-        stem_groups[path.stem.lower()].append(path)
+        stem_groups[path.parent, path.stem.lower()].append(path)
 
     kept: list[Path] = []
     messages: list[str] = []
@@ -1710,24 +1731,18 @@ def _cmd_process(args: argparse.Namespace, settings: dict) -> None:
 
     receipt_dir = _require_receipt_dir(settings, args.receipt_dir)
     db_path = Path(args.db or settings.get("db_path") or _DEFAULT_DB)
-    intake_dir = receipt_dir / "intake"
+    _require_inbox(receipt_dir)
 
-    if not intake_dir.exists():
-        print(f"ERROR: intake directory not found: {intake_dir}", file=sys.stderr)
-        sys.exit(1)
-
-    receipt_files = _intake_receipt_files(intake_dir)
+    receipt_files = _intake_receipt_files(receipt_dir)
     if not receipt_files:
-        print("No files found in intake.")
+        print("No files found in the inbox.")
         return
 
     from intake import inbox_watch
 
     watch = inbox_watch.AgeWatch()
-    broken_after = inbox_watch.broken_seconds(settings)
-    receipt_files, waiting = inbox_watch.split_settled(
-        receipt_files, watch, inbox_watch.settle_seconds(settings), broken_after
-    )
+    settle, broken_after = _inbox_waits(settings)
+    receipt_files, waiting = inbox_watch.split_settled(receipt_files, watch, settle, broken_after)
     for p in waiting:
         print(f"  Waiting: {p.name} changed too recently; run again shortly.")
 
@@ -1809,13 +1824,12 @@ def _cmd_report(args: argparse.Namespace, settings: dict) -> None:
     fmt = args.format or "both"
     report_links_cfg = settings.get("report_links", {})
     filebrowser_base_url = "https://files.snowbridge.internal"
-    filebrowser_receipt_root = "receipt"
-    if isinstance(report_links_cfg, dict):
-        if "filebrowser_base_url" in report_links_cfg:
-            configured = str(report_links_cfg.get("filebrowser_base_url") or "").strip()
-            filebrowser_base_url = configured or None
-        if report_links_cfg.get("filebrowser_receipt_root"):
-            filebrowser_receipt_root = str(report_links_cfg["filebrowser_receipt_root"]).strip()
+    from intake.file_links import configured_filebrowser_receipt_root
+
+    filebrowser_receipt_root = configured_filebrowser_receipt_root(settings)
+    if isinstance(report_links_cfg, dict) and "filebrowser_base_url" in report_links_cfg:
+        configured = str(report_links_cfg.get("filebrowser_base_url") or "").strip()
+        filebrowser_base_url = configured or None
 
     conn = init_db(db_path)
     receipt_root = Path(settings["receipt_dir"]) if settings.get("receipt_dir") else None
@@ -1851,6 +1865,14 @@ def _web_port(settings: dict, args_value: int | None) -> int:
     return 5200
 
 
+def _web_upload_dir(settings: dict) -> Path | None:
+    """The intake folder the web page uploads into; None when unset or ``[web] uploads = false``."""
+    web_cfg = settings.get("web", {})
+    if isinstance(web_cfg, dict) and web_cfg.get("uploads") is False:
+        return None
+    return Path(settings["receipt_dir"]) if settings.get("receipt_dir") else None
+
+
 def _cmd_serve(args: argparse.Namespace, settings: dict) -> None:
     """Serve the generated report directory over localhost HTTP."""
     if getattr(args, "install", False):
@@ -1866,6 +1888,7 @@ def _cmd_serve(args: argparse.Namespace, settings: dict) -> None:
         port=_web_port(settings, getattr(args, "port", None)),
         mail_db=_mail_index_path(settings),
         mail_actions=_mail_actions(settings),
+        upload_dir=_web_upload_dir(settings),
     )
 
 
@@ -2582,10 +2605,12 @@ def _cmd_exhaust(args: argparse.Namespace, settings: dict) -> None:
     db_path = Path(args.db or settings.get("db_path") or _DEFAULT_DB)
     exhaust_dir = receipt_dir / "exhaust"
 
+    from intake.inbox_paths import UNFILED_DIRNAMES
+
     all_pdfs = [
         pdf
         for pdf in sorted(receipt_dir.rglob("*.pdf"))
-        if pdf.relative_to(receipt_dir).parts[0] not in ("intake", "exhaust")
+        if pdf.relative_to(receipt_dir).parts[0] not in UNFILED_DIRNAMES
         and len(pdf.relative_to(receipt_dir).parts) >= 2
     ]
 
@@ -2967,10 +2992,12 @@ def _cmd_normalize_filenames(args: argparse.Namespace, settings: dict) -> None:
         print(f"  {current_rel} -> {desired_rel}")
         renamed += 1
 
+    from intake.inbox_paths import UNFILED_DIRNAMES
+
     # Sweep orphaned sidecars that are not currently represented in the DB.
     for sc_path in sorted(receipt_dir.rglob(f"*{SIDECAR_SUFFIX}")):
         rel_sc = sc_path.relative_to(receipt_dir)
-        if not rel_sc.parts or rel_sc.parts[0] in ("email", "exhaust", "intake"):
+        if not rel_sc.parts or rel_sc.parts[0] in ("email", *UNFILED_DIRNAMES):
             continue
         if sc_path in handled_sidecars:
             continue
@@ -3025,20 +3052,16 @@ def _cmd_normalize_filenames(args: argparse.Namespace, settings: dict) -> None:
 
 def _cmd_audit(args: argparse.Namespace, settings: dict) -> None:
     receipt_dir = _require_receipt_dir(settings, args.receipt_dir)
-    intake_dir = receipt_dir / "intake"
+    _require_inbox(receipt_dir)
 
-    if not intake_dir.exists():
-        print(f"ERROR: intake directory not found: {intake_dir}", file=sys.stderr)
-        sys.exit(1)
-
-    receipt_files = _intake_receipt_files(intake_dir)
+    receipt_files = _intake_receipt_files(receipt_dir)
     if not receipt_files:
-        print("Intake folder is empty.")
+        print("The inbox is empty.")
         return
 
-    print(f"Found {len(receipt_files)} receipt file(s) in {intake_dir}:")
+    print(f"Found {len(receipt_files)} file(s) in the inbox under {receipt_dir}:")
     for pdf in receipt_files:
-        print(f"  {pdf.name}")
+        print(f"  {pdf.relative_to(receipt_dir)}")
 
 
 def _parse_scan_datetime(pdf: Path):
@@ -3061,8 +3084,10 @@ def _detect_merge_groups(receipt_dir: Path, window_minutes: int) -> list[list[Pa
 
     groups: list[list[Path]] = []
 
+    from intake.inbox_paths import UNFILED_DIRNAMES
+
     for folder in sorted(p for p in receipt_dir.rglob("*") if p.is_dir()):
-        if folder.relative_to(receipt_dir).parts[0] in ("intake", "exhaust"):
+        if folder.relative_to(receipt_dir).parts[0] in UNFILED_DIRNAMES:
             continue
         pdfs = sorted(folder.glob("*.pdf"))
         if len(pdfs) < 2:
@@ -3939,8 +3964,7 @@ def _process_inbox(
     receipt_dir = Path(settings.get("receipt_dir", ""))
     if not receipt_dir:
         return 0, 0
-    intake_dir = receipt_dir / "intake"
-    pdfs = _intake_receipt_files(intake_dir) if intake_dir.exists() else []
+    pdfs = _intake_receipt_files(receipt_dir)
     if not pdfs:
         return 0, 0
 
@@ -3958,8 +3982,7 @@ def _process_inbox(
     from intake import inbox_watch
 
     quiet = watch or inbox_watch.AgeWatch()
-    settle = inbox_watch.settle_seconds(settings)
-    broken_after = inbox_watch.broken_seconds(settings)
+    settle, broken_after = _inbox_waits(settings)
     pdfs, _waiting = inbox_watch.split_settled(pdfs, quiet, settle, broken_after)
 
     corrupt = [p for p in pdfs if p.stat().st_size == 0 or _is_unreadable_receipt_image(p)]
@@ -4059,9 +4082,7 @@ def _cmd_daemon(args: argparse.Namespace, settings: dict) -> None:
 
     from intake import inbox_watch
 
-    watch = inbox_watch.InboxWatch(
-        inbox_watch.settle_seconds(settings), inbox_watch.broken_seconds(settings)
-    )
+    watch = inbox_watch.InboxWatch(*_inbox_waits(settings))
 
     def _inbox_pass(label: str) -> None:
         ok, err = _process_inbox(settings, db_path, notified_corrupt=notified_corrupt, watch=watch)
@@ -4096,7 +4117,7 @@ def _cmd_daemon(args: argparse.Namespace, settings: dict) -> None:
             )
         else:
             # 1. Process file inbox
-            inbox_files = _intake_receipt_files(receipt_dir / "intake")
+            inbox_files = _intake_receipt_files(receipt_dir)
             watch.observe(inbox_files)
             if inbox_files:
                 print(f"[inbox] {len(inbox_files)} receipt file(s) found", flush=True)
@@ -4133,7 +4154,7 @@ def _cmd_daemon(args: argparse.Namespace, settings: dict) -> None:
                 if not (settings.get("receipt_dir") and receipt_dir.exists()):
                     continue
                 try:
-                    watch.observe(_intake_receipt_files(receipt_dir / "intake"))
+                    watch.observe(_intake_receipt_files(receipt_dir))
                     if watch.due():
                         _inbox_pass("settled")
                 except Exception as exc:  # noqa: BLE001
@@ -4821,7 +4842,7 @@ def _cmd_cleanup(args: argparse.Namespace, settings: dict) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="intake",
-        description="Process, sort, and report on receipt files.",
+        description="File, index and report on what lands in the intake inbox.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 

@@ -1,4 +1,5 @@
-receipt_dir = "/mnt/snowbridge/receipts"
+# The intake folder on the share. New files are uploaded to its inbox/ and filed into its other folders.
+receipt_dir = "/mnt/snowbridge/intake"
 db_path = "data/intake.db"
 reports_dir = "reports"
 
@@ -9,7 +10,7 @@ reports_dir = "reports"
 # log_max_bytes = 5242880   # rotate at 5 MiB
 # log_backups = 5           # keep intake.log.1 .. intake.log.5
 
-# A new file in intake/ is logged, then left alone until its size and timestamps have not changed for this long.
+# A new file in inbox/ is logged, then left alone until its size and timestamps have not changed for this long.
 # inbox_settle_seconds = 120
 # An empty or undecodable file gets this long before it is reported as a corrupt upload.
 # inbox_corrupt_after_seconds = 600
@@ -27,6 +28,7 @@ reports_dir = "reports"
 # [web]
 # host = "127.0.0.1"
 # port = 5200
+# uploads = true   # /upload puts files into receipt_dir/inbox; false turns it off
 
 # ── Report links (optional) ──────────────────────────────────────────────────
 # By default reports link into the Snowbridge File Browser so folder/file links
@@ -34,7 +36,7 @@ reports_dir = "reports"
 #
 # [report_links]
 # filebrowser_base_url = "https://files.snowbridge.internal"
-# filebrowser_receipt_root = "receipt"
+# filebrowser_receipt_root = "intake"
 #
 # Set filebrowser_base_url = "" to disable browser links entirely.
 
@@ -385,6 +387,6 @@ reports_dir = "reports"
 # lossy = false
 # condense_after_years = 3
 # gone_wait_years = 1
-# # Receipt and payment mail (carrying one of these labels) is condensed later.
+# # Receipt and payment mail (carrying one of these labels) is condensed later. A non-empty list.
 # finance_condense_years = 10
 # finance_labels = ["intake/processed"]

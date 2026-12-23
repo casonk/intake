@@ -114,6 +114,15 @@ class OcrReport:
 def policy_from(settings: dict) -> Policy:
     cfg = settings.get("mail_archive")
     cfg = cfg if isinstance(cfg, dict) else {}
+    finance_labels = cfg.get("finance_labels", DEFAULT_FINANCE_LABELS)
+    if not (
+        isinstance(finance_labels, list | tuple)
+        and finance_labels
+        and all(isinstance(x, str) and x.strip() for x in finance_labels)
+    ):
+        raise ArchiveError(
+            '[mail_archive] finance_labels must be a non-empty list of label names, like ["a/b"]'
+        )
     try:
         years = tuple(int(y) for y in cfg.get("delete_after_years", DEFAULT_DELETE_YEARS))
         policy = Policy(
@@ -130,7 +139,7 @@ def policy_from(settings: dict) -> Policy:
             finance_condense_years=float(
                 cfg.get("finance_condense_years", DEFAULT_FINANCE_CONDENSE_YEARS)
             ),
-            finance_labels=tuple(str(x) for x in cfg.get("finance_labels", DEFAULT_FINANCE_LABELS)),
+            finance_labels=tuple(finance_labels),
         )
     except (TypeError, ValueError) as exc:
         raise ArchiveError(f"[mail_archive] has a value that is not a number: {exc}") from exc
@@ -191,12 +200,18 @@ def condense_text(text: str) -> str:
     return out[:CONDENSED_MAX_CHARS]
 
 
-def _is_finance(row, policy: Policy) -> bool:
-    """A receipt or payment message: it carries one of the ``finance_labels``."""
+def _is_finance(row, policy: Policy) -> bool | None:
+    """A receipt or payment message: it carries one of the ``finance_labels``.
+
+    None when the stored labels cannot be read, so it could be either.
+    """
     try:
-        labels = {str(x).lower() for x in json.loads(row["labels"] or "[]")}
+        stored = json.loads(row["labels"] or "[]")
     except ValueError:
-        return False
+        return None
+    if not isinstance(stored, list):
+        return None
+    labels = {str(x).lower() for x in stored}
     return any(name.lower() in labels for name in policy.finance_labels)
 
 
@@ -243,12 +258,15 @@ def run(
         effective = _effective_days(age, row["last_accessed_at"], now)
         target = policy.codec_for(effective)
         condense = False
-        if policy.lossy and not row["condensed"] and row["archive_stage"] == 0:
-            years = (
-                policy.finance_condense_years
-                if _is_finance(row, policy)
-                else (policy.condense_after_years)
-            )
+        finance = _is_finance(row, policy)
+        # Condensing cannot be undone, so a message whose labels are unreadable is never condensed.
+        if (
+            policy.lossy
+            and finance is not None
+            and not row["condensed"]
+            and row["archive_stage"] == 0
+        ):
+            years = policy.finance_condense_years if finance else policy.condense_after_years
             wait = (years + (policy.gone_wait_years if row["gone"] else 0)) * 365.25
             condense = effective >= wait
             report.held_back += int(not condense and age >= wait)

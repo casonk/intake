@@ -133,28 +133,28 @@ def test_format_processed_receipt_message_includes_optional_snowbridge_link():
         receipt_dir="grocery/supermarket/20260318_1834.pdf",
         filename="20260318_1834.pdf",
         processed_by="tesseract",
-        snowbridge_link="https://files.snowbridge.internal/files/receipt/grocery/supermarket/20260318_1834.pdf",
+        snowbridge_link="https://files.snowbridge.internal/files/intake/grocery/supermarket/20260318_1834.pdf",
         artifact_links={
-            "ocr": "https://files.snowbridge.internal/files/receipt/grocery/supermarket/20260318_1834.ocr.txt",
-            "sidecar_json": "https://files.snowbridge.internal/files/receipt/grocery/supermarket/20260318_1834.intake.json",
-            "ai_json": "https://files.snowbridge.internal/files/receipt/grocery/supermarket/20260318_1834.ai.json",
+            "ocr": "https://files.snowbridge.internal/files/intake/grocery/supermarket/20260318_1834.ocr.txt",
+            "sidecar_json": "https://files.snowbridge.internal/files/intake/grocery/supermarket/20260318_1834.intake.json",
+            "ai_json": "https://files.snowbridge.internal/files/intake/grocery/supermarket/20260318_1834.ai.json",
         },
     )
 
     assert (
-        "Link: https://files.snowbridge.internal/files/receipt/grocery/supermarket/20260318_1834.pdf"
+        "Link: https://files.snowbridge.internal/files/intake/grocery/supermarket/20260318_1834.pdf"
         in message
     )
     assert (
-        "OCR: https://files.snowbridge.internal/files/receipt/grocery/supermarket/20260318_1834.ocr.txt"
+        "OCR: https://files.snowbridge.internal/files/intake/grocery/supermarket/20260318_1834.ocr.txt"
         in message
     )
     assert (
-        "Sidecar JSON: https://files.snowbridge.internal/files/receipt/grocery/supermarket/20260318_1834.intake.json"
+        "Sidecar JSON: https://files.snowbridge.internal/files/intake/grocery/supermarket/20260318_1834.intake.json"
         in message
     )
     assert (
-        "AI JSON: https://files.snowbridge.internal/files/receipt/grocery/supermarket/20260318_1834.ai.json"
+        "AI JSON: https://files.snowbridge.internal/files/intake/grocery/supermarket/20260318_1834.ai.json"
         in message
     )
 
@@ -185,28 +185,24 @@ def test_format_receipt_file_link_reply_message_includes_link():
             "merchant": "dewdney liquor store",
             "total": 39.07,
         },
-        snowbridge_link="https://files.snowbridge.internal/files/receipt/general/20260419_2018.jpg",
+        snowbridge_link="https://files.snowbridge.internal/files/intake/general/20260419_2018.jpg",
         artifact_links={
-            "ocr": "https://files.snowbridge.internal/files/receipt/general/20260419_2018.ocr.txt",
-            "sidecar_json": "https://files.snowbridge.internal/files/receipt/general/20260419_2018.intake.json",
-            "ai_json": "https://files.snowbridge.internal/files/receipt/general/20260419_2018.ai.json",
+            "ocr": "https://files.snowbridge.internal/files/intake/general/20260419_2018.ocr.txt",
+            "sidecar_json": "https://files.snowbridge.internal/files/intake/general/20260419_2018.intake.json",
+            "ai_json": "https://files.snowbridge.internal/files/intake/general/20260419_2018.ai.json",
         },
     )
     assert "Snowbridge receipt link requested" in message
     assert "Receipt: 20260419_2018.jpg" in message
     assert "Merchant: dewdney liquor store" in message
     assert "Total: $39.07" in message
-    assert "https://files.snowbridge.internal/files/receipt/general/20260419_2018.jpg" in message
+    assert "https://files.snowbridge.internal/files/intake/general/20260419_2018.jpg" in message
+    assert "https://files.snowbridge.internal/files/intake/general/20260419_2018.ocr.txt" in message
     assert (
-        "https://files.snowbridge.internal/files/receipt/general/20260419_2018.ocr.txt" in message
-    )
-    assert (
-        "https://files.snowbridge.internal/files/receipt/general/20260419_2018.intake.json"
+        "https://files.snowbridge.internal/files/intake/general/20260419_2018.intake.json"
         in message
     )
-    assert (
-        "https://files.snowbridge.internal/files/receipt/general/20260419_2018.ai.json" in message
-    )
+    assert "https://files.snowbridge.internal/files/intake/general/20260419_2018.ai.json" in message
 
 
 def test_format_receipt_file_link_reply_message_uses_row_currency():
@@ -217,7 +213,7 @@ def test_format_receipt_file_link_reply_message_uses_row_currency():
             "total": 1280,
             "currency": "JPY",
         },
-        snowbridge_link="https://files.snowbridge.internal/files/receipt/general/20260401_1000.pdf",
+        snowbridge_link="https://files.snowbridge.internal/files/intake/general/20260401_1000.pdf",
     )
     assert "Total: ¥1,280" in message
 
@@ -281,7 +277,7 @@ def test_send_processed_receipt_notification_invokes_signal_sender(monkeypatch, 
     assert cmd[8] == "+15551234567"
     assert "Receipt processed" in cmd[9]
     assert (
-        "Link: https://files.snowbridge.internal/files/receipt/grocery/supermarket/20260318_1834.pdf"
+        "Link: https://files.snowbridge.internal/files/intake/grocery/supermarket/20260318_1834.pdf"
         in cmd[9]
     )
     assert capture_output is True
@@ -354,19 +350,19 @@ def test_send_processed_receipt_gmail_notification_invokes_sender(monkeypatch, t
     assert cmd[11] == "[intake] Receipt processed: kroger $4.33"
     assert "Receipt processed" in cmd[12]
     assert (
-        "Link: https://files.snowbridge.internal/files/receipt/grocery/supermarket/20260318_1834.pdf"
+        "Link: https://files.snowbridge.internal/files/intake/grocery/supermarket/20260318_1834.pdf"
         in cmd[12]
     )
     assert (
-        "OCR: https://files.snowbridge.internal/files/receipt/grocery/supermarket/20260318_1834.ocr.txt"
+        "OCR: https://files.snowbridge.internal/files/intake/grocery/supermarket/20260318_1834.ocr.txt"
         in cmd[12]
     )
     assert (
-        "Sidecar JSON: https://files.snowbridge.internal/files/receipt/grocery/supermarket/20260318_1834.intake.json"
+        "Sidecar JSON: https://files.snowbridge.internal/files/intake/grocery/supermarket/20260318_1834.intake.json"
         in cmd[12]
     )
     assert (
-        "AI JSON: https://files.snowbridge.internal/files/receipt/grocery/supermarket/20260318_1834.ai.json"
+        "AI JSON: https://files.snowbridge.internal/files/intake/grocery/supermarket/20260318_1834.ai.json"
         in cmd[12]
     )
     assert cmd[13:] == ["--config", str(config_path)]
@@ -491,7 +487,7 @@ def test_send_receipt_file_link_gmail_reply_invokes_sender(monkeypatch, tmp_path
         references="<orig@example.com> <reply@example.com>",
     )
 
-    assert link == "https://files.snowbridge.internal/files/receipt/general/20260419_2018.jpg"
+    assert link == "https://files.snowbridge.internal/files/intake/general/20260419_2018.jpg"
     assert len(calls) == 1
     cmd, capture_output, text = calls[0]
     assert cmd[:15] == [
@@ -512,17 +508,17 @@ def test_send_receipt_file_link_gmail_reply_invokes_sender(monkeypatch, tmp_path
         "alexsample@gmail.com",
     ]
     assert cmd[15] == "Re: [intake] Receipt processed: dewdney liquor store $39.07"
-    assert "https://files.snowbridge.internal/files/receipt/general/20260419_2018.jpg" in cmd[16]
+    assert "https://files.snowbridge.internal/files/intake/general/20260419_2018.jpg" in cmd[16]
     assert (
-        "OCR: https://files.snowbridge.internal/files/receipt/general/20260419_2018.ocr.txt"
+        "OCR: https://files.snowbridge.internal/files/intake/general/20260419_2018.ocr.txt"
         in cmd[16]
     )
     assert (
-        "Sidecar JSON: https://files.snowbridge.internal/files/receipt/general/20260419_2018.intake.json"
+        "Sidecar JSON: https://files.snowbridge.internal/files/intake/general/20260419_2018.intake.json"
         in cmd[16]
     )
     assert (
-        "AI JSON: https://files.snowbridge.internal/files/receipt/general/20260419_2018.ai.json"
+        "AI JSON: https://files.snowbridge.internal/files/intake/general/20260419_2018.ai.json"
         in cmd[16]
     )
     assert cmd[17:] == ["--config", str(config_path)]

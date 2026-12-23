@@ -12,7 +12,7 @@ from intake.file_links import (
 
 def test_configured_filebrowser_defaults():
     assert configured_filebrowser_base_url({}) == "https://files.snowbridge.internal"
-    assert configured_filebrowser_receipt_root({}) == "receipt"
+    assert configured_filebrowser_receipt_root({}) == "intake"
 
 
 def test_build_receipt_filebrowser_link_resolves_tracked_file(tmp_path):
@@ -30,7 +30,7 @@ def test_build_receipt_filebrowser_link_resolves_tracked_file(tmp_path):
 
     assert (
         build_receipt_filebrowser_link(settings, row)
-        == "https://files.snowbridge.internal/files/receipt/general/20260419_2018.jpg"
+        == "https://files.snowbridge.internal/files/intake/general/20260419_2018.jpg"
     )
 
 
@@ -74,7 +74,7 @@ def test_build_receipt_filebrowser_link_resolves_email_text_artifact(tmp_path):
 
     assert (
         build_receipt_filebrowser_link(settings, row)
-        == "https://files.snowbridge.internal/files/receipt/email/general/email_30999_INBOX.txt"
+        == "https://files.snowbridge.internal/files/intake/email/general/email_30999_INBOX.txt"
     )
 
 
@@ -95,9 +95,9 @@ def test_build_receipt_companion_filebrowser_links_resolves_existing_artifacts(t
     }
 
     assert build_receipt_companion_filebrowser_links(settings, row) == {
-        "ocr": "https://files.snowbridge.internal/files/receipt/general/20260419_2018.ocr.txt",
-        "sidecar_json": "https://files.snowbridge.internal/files/receipt/general/20260419_2018.intake.json",
-        "ai_json": "https://files.snowbridge.internal/files/receipt/general/20260419_2018.ai.json",
+        "ocr": "https://files.snowbridge.internal/files/intake/general/20260419_2018.ocr.txt",
+        "sidecar_json": "https://files.snowbridge.internal/files/intake/general/20260419_2018.intake.json",
+        "ai_json": "https://files.snowbridge.internal/files/intake/general/20260419_2018.ai.json",
     }
 
 
@@ -116,5 +116,5 @@ def test_build_receipt_companion_filebrowser_links_omits_missing_artifacts(tmp_p
     }
 
     assert build_receipt_companion_filebrowser_links(settings, row) == {
-        "ocr": "https://files.snowbridge.internal/files/receipt/general/20260419_2018.ocr.txt",
+        "ocr": "https://files.snowbridge.internal/files/intake/general/20260419_2018.ocr.txt",
     }

@@ -29,11 +29,17 @@ _STATIC_ASSETS = {
     "/_vendor/marked.min.js": "vendor/marked/marked.min.js",
     "/_vendor/purify.min.js": "vendor/dompurify/purify.min.js",
     "/_vendor/render-md.js": "render-md.js",
+    "/_vendor/upload.js": "upload.js",
 }
 CHROME_TAG = b'<script src="/_portfolio/chrome.js" defer></script>'
 BENCHMARK_HEADER = "X-Tachometer-Safe-Mutation"
 BENCHMARK_HEADER_VALUE = "synthetic-v1"
 BENCHMARK_PATH = "/api/benchmark/mail-review"
+
+
+class _Server(ThreadingHTTPServer):
+    # The default backlog of 5 is smaller than the upload page's 10 simultaneous files.
+    request_queue_size = 32
 
 
 def with_chrome(document: bytes) -> bytes:
@@ -55,11 +61,13 @@ class _ReportHandler(SimpleHTTPRequestHandler):
         index_name: str = "intake-report.html",
         enforce_host: bool = True,
         mail_app=None,
+        upload_app=None,
         **kwargs,
     ):
         self._index_name = index_name
         self._enforce_host = enforce_host
         self._mail_app = mail_app
+        self._upload_app = upload_app
         super().__init__(*args, directory=directory, **kwargs)
 
     def _host_refused(self) -> bool:
@@ -124,8 +132,40 @@ class _ReportHandler(SimpleHTTPRequestHandler):
             self.headers.get(BENCHMARK_HEADER, ""), BENCHMARK_HEADER_VALUE
         )
 
+    def do_PUT(self) -> None:  # noqa: N802
+        """Only the upload page's file transfers use PUT."""
+        if self._host_refused():
+            return
+        if self._upload_app is None or self.path.split("?", 1)[0] != "/upload/file":
+            self.send_error(405, "Method not allowed")
+            return
+        from intake.upload_web import IDLE_TIMEOUT_SECONDS  # noqa: PLC0415
+
+        self.connection.settimeout(IDLE_TIMEOUT_SECONDS)
+        status, body = self._upload_app.receive(self.path, self.rfile, headers=self.headers)
+        # The sender may have gone; the outcome on disk is already settled either way.
+        with contextlib.suppress(OSError):
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+    def _send_upload_page(self) -> None:
+        body, headers = self._upload_app.page(
+            secure=self.headers.get("X-Forwarded-Proto", "").lower() == "https"
+        )
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        for name, value in headers.items():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_POST(self) -> None:  # noqa: N802
-        """Only the mail review actions accept POST; everything else stays read-only."""
+        """Only the mail review actions accept POST."""
         if self._host_refused():
             return
         if self.path == BENCHMARK_PATH and self._mail_app is not None:
@@ -173,6 +213,9 @@ class _ReportHandler(SimpleHTTPRequestHandler):
                 )
             )
             return
+        if self._upload_app is not None and self.path.split("?", 1)[0] in ("/upload", "/upload/"):
+            self._send_upload_page()
+            return
         if self.path.startswith("/_portfolio/"):
             self._send_portfolio()
             return
@@ -213,6 +256,7 @@ def serve_reports(
     port: int = 5200,
     mail_db: Path | None = None,
     mail_actions=None,
+    upload_dir: Path | None = None,
 ) -> None:
     """Serve *output_dir* over HTTP until interrupted (and the mail review pages, if indexed)."""
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -225,16 +269,30 @@ def serve_reports(
         from intake.review_web import MailApp  # noqa: PLC0415
 
         mail_app = MailApp(mail_db, actions=mail_actions)
+    upload_app = None
+    # Without the Host guard anyone on the network could load the page and use its token.
+    if upload_dir is not None and enforce:
+        from intake.upload_web import UploadApp  # noqa: PLC0415
+
+        upload_app = UploadApp(upload_dir)
     handler = partial(
-        _ReportHandler, directory=str(output_dir), enforce_host=enforce, mail_app=mail_app
+        _ReportHandler,
+        directory=str(output_dir),
+        enforce_host=enforce,
+        mail_app=mail_app,
+        upload_app=upload_app,
     )
-    httpd = ThreadingHTTPServer((host, port), handler)
+    httpd = _Server((host, port), handler)
     print(f"intake web : http://{host}:{port}/")
     print(f"report dir : {output_dir}")
     if mail_app:
         print(f"mail review: /mail ({'with' if mail_actions else 'without'} mailbox actions)")
     else:
         print("mail review: off (run: intake mail sync)")
+    if upload_app:
+        print(f"uploads    : /upload -> {upload_app.inbox}")
+    else:
+        print("uploads    : off")
     if (output_dir / "intake-report.html").exists():
         print("landing    : /intake-report.html")
     else:

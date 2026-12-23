@@ -4,7 +4,7 @@
 [![CI](https://github.com/casonk/intake/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/casonk/intake/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE) [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml) [![Coverage](https://codecov.io/gh/casonk/intake/graph/badge.svg)](https://codecov.io/gh/casonk/intake)
 <!-- badges:end -->
 
-Process incoming receipt PDFs, images, short videos, and non-spend reference documents from a snowbridge SMB share into structured SQLite tables and Markdown/HTML reports.
+An automated mobile drop folder. Put a file in `inbox/` from your phone (a receipt, letter, card, document, photo or short video) and intake reads it, files it into the right folder on the snowbridge share, and records it in SQLite, with Markdown/HTML reports. Receipts and their spending summaries are one kind of thing it handles.
 
 Consent reference: [`../../doc-repos/my-consent/financial-records.md`](../../doc-repos/my-consent/financial-records.md) documents the explicit consent covering receipt OCR, categorization, reporting, and downstream finance processing handled by this repo.
 
@@ -24,7 +24,7 @@ pip install -e ".[dev]"
 ```bash
 cp config/categories.toml.example config/categories.toml
 cp config/settings.toml.example config/settings.toml
-# Edit config/settings.toml and set receipt_dir to your local SMB mount path
+# Edit config/settings.toml and set receipt_dir to the intake folder on your SMB mount (uploads go in its inbox/)
 # Edit config/categories.toml and fill in your own merchant keywords
 ```
 
@@ -48,10 +48,10 @@ image carries it.
 
 ## Waiting for uploads to finish
 
-A new file in `intake/` is logged and then left alone until its size, timestamps and inode have not changed for
+A new file in `inbox/` (or its old name, `intake/`) is logged and then left alone until its size, timestamps and inode have not changed for
 `inbox_settle_seconds` (default 120); every change restarts the wait. The daemon checks every 10 seconds. A still and
 video with the same name (a Live Photo) wait for each other. An empty or unreadable file is reported as a corrupt
-upload only after `inbox_corrupt_after_seconds` (default 600). `intake process` cannot watch a file, so it skips any
+upload only after `inbox_corrupt_after_seconds` (default 600). Both must be finite numbers, 0 or more. `intake process` cannot watch a file, so it skips any
 that changed within the same windows. A stall longer than the window can still pass for a finished upload.
 
 ## Parsing untrusted files in a sandbox (optional)
@@ -73,14 +73,14 @@ command still reads PDFs locally. See `docs/extractor-sandbox.md`, and `docs/dep
 ```bash
 intake backfill
 intake backfill --dry-run          # preview without writing
-intake backfill --receipt-dir /mnt/snowbridge/receipts
+intake backfill --receipt-dir /mnt/snowbridge/intake
 ```
 
-**Process new receipts** from `intake/` → OCR → classify → move → database:
+**Process new files** from `inbox/` → OCR → classify → move → database:
 
 ```bash
 intake process
-intake process --receipt-dir /mnt/snowbridge/receipts --dry-run
+intake process --receipt-dir /mnt/snowbridge/intake --dry-run
 ```
 
 Processed receipts now normalize to the canonical `YYYYMMDD_HHMM.EXT` filename
@@ -203,7 +203,7 @@ intake report --format html --output-dir reports/
 ```
 
 By default, report links target the Snowbridge File Browser at
-`https://files.snowbridge.internal/files/receipt/...` so category, folder, and
+`https://files.snowbridge.internal/files/intake/...` so category, folder, and
 receipt links work from the served report site instead of pointing at local
 `file:///` paths. Override that behavior through `[report_links]` in
 `config/settings.toml` when needed.
@@ -277,6 +277,16 @@ journalctl --user -u intake-web.service -f
 By default `intake serve` reads `[web].host` / `[web].port` from
 `config/settings.toml` and serves `reports/`, redirecting `/` to
 `/intake-report.html` when that file exists.
+
+**Upload from a phone or browser** at `/upload` on the same site. Each file is
+written to a hidden temporary file in `inbox/` and only appears under its name
+once every byte has arrived, so a broken transfer leaves nothing behind. The
+page says for each file whether it was received; anything other than
+"Received" means it was not confirmed. The check covers the transfer and the
+file's leading bytes, not a full decode, which the daemon still does. Uploads
+are limited to 250 MiB a file, are not resumable, and never overwrite. They are
+off when the server is bound beyond loopback with no registered hostname, or
+with `[web] uploads = false`.
 
 **Resolve the OpenAI key** from KeePassXC via auto-pass directly in
 `config/settings.toml`:
@@ -432,7 +442,7 @@ Ollama). For noisy phone photos or suspected false positives, use
 `currency` and persist a higher-quality English translation.
 
 New inbox duplicates are short-circuited at ingest: if a PDF arriving in
-`receipt/intake/` matches the `file_hash` of an already-tracked receipt,
+`intake/inbox/` matches the `file_hash` of an already-tracked receipt,
 `intake process` moves the new copy into `exhaust/duplicates/...`, writes a
 duplicate sidecar, and records an audit event instead of ingesting the same
 receipt twice.

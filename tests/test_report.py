@@ -11,7 +11,7 @@ from intake.report import _format_item_summary, generate_reports
 def _browser_uri(*parts: str, is_dir: bool = False) -> str:
     from urllib.parse import quote
 
-    path = "/".join(quote(part, safe="") for part in ("files", "receipt", *parts))
+    path = "/".join(quote(part, safe="") for part in ("files", "intake", *parts))
     uri = f"https://files.snowbridge.internal/{path}"
     if is_dir:
         uri += "/"
@@ -192,7 +192,7 @@ def test_generate_reports_renders_chart_sections(tmp_path):
     assert _browser_uri("grocery", "warehouse", is_dir=True) in html
     assert _browser_uri("gas-station", "20260318_1834.pdf") in html
     assert _browser_uri(is_dir=True) in html
-    assert _browser_uri("intake", is_dir=True) in html
+    assert _browser_uri("inbox", is_dir=True) in html
     assert "[gas-station]" in md
     assert _browser_uri("gas-station", is_dir=True) in md
     assert _browser_uri("gas-station", "20260318_1834.pdf") in md
@@ -207,8 +207,8 @@ def test_generate_reports_renders_chart_sections(tmp_path):
     assert _browser_uri("sw", "dev", is_dir=True) in html
     assert "email_1.txt" in md
     assert f"[email_1.txt]({_browser_uri('sw', 'dev', is_dir=True)})" not in md
-    assert f"[receipt/]({_browser_uri(is_dir=True)})" in md
-    assert f"[receipt/intake/]({_browser_uri('intake', is_dir=True)})" in md
+    assert f"[intake/]({_browser_uri(is_dir=True)})" in md
+    assert f"[intake/inbox/]({_browser_uri('inbox', is_dir=True)})" in md
     assert "2: Bananas, Whole Milk" in md
     assert "2: Bananas, Whole Milk" in html
     assert "cashier: chec 510" in md
