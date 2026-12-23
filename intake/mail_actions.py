@@ -2,7 +2,8 @@
 
 Nothing here deletes, trashes, sends or unsubscribes.  Each action is a ``STORE`` of Gmail
 labels (``X-GM-LABELS``) or the ``\\Seen`` flag on the message's ``[Gmail]/All Mail`` UID, so it
-is atomic, needs no copy-then-delete, and has an obvious inverse:
+needs no copy-then-delete and has an obvious inverse (a move is two STOREs, so a failure between
+them is reported):
 
 =====================  ======================================  =========================
 action                 effect                                  undo
@@ -47,7 +48,14 @@ _SAFE_LABEL = re.compile(r"^[A-Za-z0-9 _./-]{1,80}$")
 
 
 class MailActionError(Exception):
-    """An action could not be applied; the message is safe to show to the user."""
+    """An action could not be applied; the message is safe to show to the user.
+
+    ``partial`` means the mailbox may have changed all the same.
+    """
+
+    def __init__(self, message: str, *, partial: bool = False) -> None:
+        super().__init__(message)
+        self.partial = partial
 
 
 def _atom(label: str) -> str:
@@ -119,6 +127,16 @@ class MailActions:
         from intake.email_provider import select_mailbox  # noqa: PLC0415
 
         uid, gm_msgid = int(row["uid"]), str(row["gm_msgid"])
+        # Adding and removing labels are separate STOREs, so either can fail on its own.
+        steps = []  # (command, value, the index change it makes)
+        if add:
+            steps.append(("+X-GM-LABELS", add, {"add": add}))
+        if remove:
+            steps.append(("-X-GM-LABELS", remove, {"remove": remove}))
+        if flag:
+            steps.append((flag[0], flag[1], {"unread": flag[0] == "-FLAGS"}))
+        done: list[dict] = []
+        sending = False  # a STORE is out with no answer yet
         with self._lock:
             sr, config = self._relay()
             try:
@@ -127,21 +145,34 @@ class MailActions:
                     if status != "OK":
                         raise MailActionError("Could not open the mailbox for writing.")
                     self._verify(imap, uid, gm_msgid)
-                    if add:
-                        self._store(imap, uid, "+X-GM-LABELS", add)
-                    if remove:
-                        self._store(imap, uid, "-X-GM-LABELS", remove)
-                    if flag:
-                        status, _ = imap.uid("store", str(uid), flag[0], flag[1])
-                        if status != "OK":
-                            raise MailActionError("The mailbox refused the change.")
-            except MailActionError:
-                raise
+                    for command, value, change in steps:
+                        sending = True
+                        if command.endswith("LABELS"):
+                            self._store(imap, uid, command, value)
+                        else:
+                            status, _ = imap.uid("store", str(uid), command, value)
+                            if status != "OK":
+                                sending = False
+                                raise MailActionError("The mailbox refused the change.")
+                        sending = False
+                        done.append(change)
             except Exception as exc:  # noqa: BLE001 - network/IMAP errors become a safe message
                 log.error("mail action failed uid=%s gm_msgid=%s: %s", uid, gm_msgid, exc)
-                raise MailActionError(
-                    "The mailbox could not be reached; nothing was changed."
-                ) from exc
+                # A failure after the last STORE (such as at logout) leaves the change complete.
+                if len(done) < len(steps):
+                    refused = isinstance(exc, MailActionError)
+                    if not done and (refused or not sending):
+                        if refused:
+                            raise
+                        raise MailActionError(
+                            "The mailbox could not be reached; nothing was changed."
+                        ) from exc
+                    self._update_index(gm_msgid, done)
+                    raise MailActionError(
+                        "The change failed part way: the mailbox may now hold only some of it. "
+                        "Run a mail sync to see its current state, then try again.",
+                        partial=True,
+                    ) from exc
             log.info(
                 "mail action gm_msgid=%s uid=%s add=%s remove=%s flag=%s",
                 gm_msgid,
@@ -150,7 +181,7 @@ class MailActions:
                 list(remove),
                 flag,
             )
-            self._update_index(gm_msgid, add, remove, flag)
+            self._update_index(gm_msgid, done)
 
     @staticmethod
     def _verify(imap, uid: int, gm_msgid: str) -> None:
@@ -169,16 +200,12 @@ class MailActions:
         if status != "OK":
             raise MailActionError("The mailbox refused the change.")
 
-    def _update_index(self, gm_msgid: str, add, remove, flag) -> None:
+    def _update_index(self, gm_msgid: str, changes: list[dict]) -> None:
+        """Mirror the STOREs the mailbox accepted."""
         conn = mailindex.connect(self._index_db)
         try:
-            mailindex.apply_local(
-                conn,
-                gm_msgid,
-                add=list(add),
-                remove=list(remove),
-                unread=None if flag is None else (flag[0] == "-FLAGS"),
-            )
+            for change in changes:
+                mailindex.apply_local(conn, gm_msgid, **change)
             conn.commit()
         finally:
             conn.close()
