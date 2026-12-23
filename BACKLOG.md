@@ -24,6 +24,7 @@ Mark items `[x]` when complete and move them to Done.
 
 ## Done
 
+- [x] [manual:2026-11-24] Review UI follow-ups: bulk select/act, a "filed today" feed, per-sender rules the page can add, a one-sweep tool for old automated mail. (done: bulk actions, Filed today, sender rules, `intake email sweep`.)
 - [x] [codecov:2026-12-23] **Raise patch coverage on PR #85: 71.7949% patched, 33 changed lines have no test coverage.** Files: intake/cli.py (28 missing, 39.13%), intake/inbox_watch.py (5 missing, 92.75%). Done: tests added; every line the PR left uncovered now runs in the suite. (codecov-pr:85, https://github.com/casonk/intake/pull/85#issuecomment-7972929907)
 - [x] [codecov:2026-12-20] **Raise patch coverage on PR #75: 41.1111% patched, 53 changed lines have no test coverage.** Files: intake/cli.py (51 missing, 1.92%), intake/semantic_show.py (2 missing, 94.59%). Done: tests added; every line the PR left uncovered now runs in the suite. (codecov-pr:75, https://github.com/casonk/intake/pull/75#issuecomment-7882891916)
 - [x] [codecov:2026-12-19] **Raise patch coverage on PR #68: 7.94979% patched, 220 changed lines have no test coverage.** Files: intake/semantic.py (142 missing, 0%), intake/job_search_mail.py (50 missing, 18.03%), intake/cli.py (26 missing, 0%), intake/inbox_triage.py (2 missing, 80%). Done: tests added; every line the PR left uncovered now runs in the suite. (codecov-pr:68, https://github.com/casonk/intake/pull/68#issuecomment-7863068283)
@@ -41,4 +42,3 @@ Mark items `[x]` when complete and move them to Done.
 - [x] [manual:2026-06-15] Split low-level email body text, IMAP provider, and filing/save helpers out of `intake/email.py` while preserving compatibility wrappers for existing tests and patch points.
 - [x] [manual:2026-06-15] Finish splitting `intake/email.py` by moving structured finance parsing and notification/reply handling into smaller modules while keeping Gmail ingestion behavior and existing regression coverage stable.
 - [x] [manual:2026-11-24] Email review UI at `/mail` (local FTS index, queues, search, message view, reversible actions, daemon refresh, local summaries) and header-only inbox triage with a guarded local-model second stage; see CHANGELOG.
-- [ ] [manual:2026-11-24] Review UI follow-ups: bulk select/act, a "filed today" feed, per-sender rules the page can add, a one-sweep tool for old automated mail.

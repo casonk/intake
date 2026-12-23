@@ -30,7 +30,7 @@ import re
 import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from email import message_from_bytes
 from email.policy import default as default_policy
 from email.utils import getaddresses, parseaddr, parsedate_to_datetime
@@ -369,8 +369,14 @@ def run_triage(
     since_days: int | None = None,
     limit: int | None = None,
     state_path: Path | None = None,
+    older_than_days: int | None = None,
 ) -> TriageResult:
-    """Triage Inbox mail not yet judged by any intake pass; returns what was decided."""
+    """Triage Inbox mail not yet judged by any intake pass; returns what was decided.
+
+    With *older_than_days* this is the one-off sweep of the backlog: mail dated before that many
+    days ago, oldest first, filing only promotions, notices and portfolio mail by header rules
+    (no model). *limit* then counts messages filed, so repeated runs work through the backlog.
+    """
     from intake.db import (  # noqa: PLC0415
         is_email_message_id_processed,
         is_email_processed,
@@ -381,6 +387,9 @@ def run_triage(
 
     cfg = (settings.get("email") or {}).get("triage") or {}
     since_days = int(since_days if since_days is not None else cfg.get("since_days", 30))
+    sweeping = older_than_days is not None
+    if sweeping and older_than_days < 1:
+        raise ValueError("older_than_days must be at least 1")
     limit = int(limit if limit is not None else cfg.get("limit", 200))
     labels = {**DEFAULT_LABELS, **{k: v for k, v in (cfg.get("labels") or {}).items() if v}}
     own = {str(a).lower() for a in cfg.get("own_addresses", [])}
@@ -396,7 +405,7 @@ def run_triage(
         str(d).lower() for d in cfg.get("travel_domains", DEFAULT_TRAVEL_DOMAINS) if str(d).strip()
     )
     rules = _sender_rules(settings)
-    llm_ok = [bool(cfg.get("llm", False))]
+    llm_ok = [bool(cfg.get("llm", False)) and not sweeping]
     verdicts = _load_verdicts(state_path)
     verdicts_dirty = False
 
@@ -406,14 +415,22 @@ def run_triage(
         status, _ = select_mailbox(conn, mailbox, readonly=dry_run)
         if status != "OK":
             return result
-        terms = sr.build_search_terms(since_days=since_days)
+        if sweeping:
+            before = datetime.now(UTC) - timedelta(days=older_than_days)
+            terms = ["BEFORE", before.strftime("%d-%b-%Y")]
+        else:
+            terms = sr.build_search_terms(since_days=since_days)
         status, data = conn.uid("search", config.imap.search_charset, *terms)
         if status != "OK":
             return result
-        uids = sorted(sr.parse_int_uid_list(data), reverse=True)
+        uids = sorted(sr.parse_int_uid_list(data), reverse=not sweeping)
         needs_expunge = False
         for uid in uids:
-            if result.examined >= limit:
+            if (
+                sum(n for k, n in result.by_kind.items() if k != "keep")
+                if sweeping
+                else result.examined
+            ) >= limit:
                 break
             if is_email_processed(db_conn, uid, mailbox):
                 continue
@@ -441,6 +458,8 @@ def run_triage(
                 travel_domains=travel,
                 sender_rules=rules,
             )
+            if sweeping and decision.kind not in {"keep", "promo", "notice", "notify"}:
+                decision = Decision("keep", "the sweep leaves this kind alone")
             sender = parseaddr(str(msg.get("From", "")))[1]
             subject = sr.decode_mime_header(msg.get("Subject"))
             key = f"{mailbox}:{uid}"

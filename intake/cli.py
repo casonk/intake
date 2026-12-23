@@ -3268,7 +3268,7 @@ def _cmd_email(args: argparse.Namespace, settings: dict) -> None:
     elif args.email_command == "prune-nonreceipts":
         _cmd_email_prune_nonreceipts(args, settings, conn)
 
-    elif args.email_command == "triage":
+    elif args.email_command in {"triage", "sweep"}:
         _cmd_email_triage(args, settings, conn)
 
     conn.close()
@@ -3288,7 +3288,10 @@ def _cmd_email_triage(args: argparse.Namespace, settings: dict, conn) -> None:
     sr = _load_shock_relay(path)
     config = sr.load_config(path)
     sr.validate_imap(config)
-    dry = bool(args.dry_run)
+    sweep = args.email_command == "sweep"
+    if sweep and args.older_than_days < 1:
+        raise SystemExit("--older-than-days must be at least 1")
+    dry = not args.apply if sweep else bool(args.dry_run)
     result = run_triage(
         sr,
         config,
@@ -3296,8 +3299,10 @@ def _cmd_email_triage(args: argparse.Namespace, settings: dict, conn) -> None:
         conn,
         dry_run=dry,
         verbose=True,
-        since_days=args.since_days,
+        since_days=None if sweep else args.since_days,
         state_path=_triage_state_path(settings),
+        older_than_days=args.older_than_days if sweep else None,
+        limit=args.limit if sweep else None,
     )
     verb = "would file" if dry else "filed"
     moved = sum(n for kind, n in result.by_kind.items() if kind != "keep")
@@ -3306,6 +3311,8 @@ def _cmd_email_triage(args: argparse.Namespace, settings: dict, conn) -> None:
         f"{moved if dry else result.moved} {verb}, {result.by_kind.get('keep', 0)} kept "
         f"in the Inbox. {dict(result.by_kind)}"
     )
+    if sweep and dry:
+        print("Plan only; run with --apply to file these.")
 
 
 def _cmd_ocr(args: argparse.Namespace, settings: dict) -> None:
@@ -5402,6 +5409,14 @@ def main() -> None:
     p_em_triage.add_argument(
         "--since-days", metavar="N", type=int, help="Override [email.triage] since_days"
     )
+    p_em_sweep = p_em_sub.add_parser(
+        "sweep",
+        help="One-off triage of old Inbox mail: files promotions and notices (plans by default)",
+    )
+    p_em_sweep.add_argument("--db", metavar="PATH", help="SQLite database path")
+    p_em_sweep.add_argument("--older-than-days", metavar="N", type=int, default=90)
+    p_em_sweep.add_argument("--limit", metavar="N", type=int, default=200, help="Most to file")
+    p_em_sweep.add_argument("--apply", action="store_true", help="File them, not just list them")
 
     # local mail index (review UI)
     p_mail = sub.add_parser("mail", help="Local searchable index of the mailbox (review UI)")

@@ -535,6 +535,10 @@ than brittle newsletter section headings, which change between editions.
 To install the daily 8 p.m. user timer through clockwork, run `intake newsletter
 --install-timer`, then `systemctl --user enable --now intake-newsletter.timer`.
 
+To clear a backlog of old automated mail, `intake email sweep` lists what it would file from mail older
+than 90 days (`--older-than-days`), and `--apply` files it (`--limit` per run, default 200). It files
+only promotions, notices and portfolio mail, with the same header rules as triage.
+
 ### Email review page
 
 `intake serve` also serves a private review page at `/mail` over a local, searchable index of the
