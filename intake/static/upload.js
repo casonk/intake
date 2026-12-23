@@ -1,13 +1,14 @@
-/* Sends the chosen files one at a time and reports what the server said about each. */
+/* Sends the chosen files, a few at a time, and reports what the server said about each. */
 (() => {
   "use strict";
   const input = document.getElementById("files");
   const list = document.getElementById("list");
   const summary = document.getElementById("summary");
+  const PARALLEL = 10;
   const queue = [];
   const items = [];
-  let busy = false;
-  let wakeLock = null;
+  let active = 0;
+  let screenLock = null;
 
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -20,7 +21,7 @@
     const done = items.filter((i) => i.result === "ok").length;
     const failed = items.filter((i) => i.result === "bad").length;
     const total = items.length;
-    if (busy) {
+    if (active) {
       summary.className = "summary";
       summary.textContent = `Sending… ${done} of ${total} received. Keep this page open.`;
     } else if (failed) {
@@ -94,21 +95,25 @@
     });
   }
 
-  async function pump() {
-    if (busy) return;
-    busy = true;
-    try {
-      wakeLock = await navigator.wakeLock.request("screen");
-    } catch (_) {
-      wakeLock = null; // not available; the page says to stay open
+  // Keep the screen on while anything is sending, where the browser allows it.
+  function holdScreen() {
+    if (active && !screenLock && navigator.wakeLock) {
+      screenLock = navigator.wakeLock.request("screen").catch(() => null);
+    } else if (!active && screenLock) {
+      screenLock.then((lock) => lock && lock.release().catch(() => {}));
+      screenLock = null;
     }
-    while (queue.length) {
-      const item = queue.shift();
-      report();
-      await send(item);
+  }
+
+  function pump() {
+    while (active < PARALLEL && queue.length) {
+      active += 1;
+      send(queue.shift()).then(() => {
+        active -= 1;
+        pump();
+      });
     }
-    busy = false;
-    if (wakeLock) wakeLock.release().catch(() => {});
+    holdScreen();
     report();
   }
 
@@ -127,11 +132,10 @@
       else queue.push(item);
     }
     input.value = "";
-    if (queue.length) pump();
-    else report();
+    pump();
   });
 
   window.addEventListener("beforeunload", (event) => {
-    if (busy) event.preventDefault();
+    if (active) event.preventDefault();
   });
 })();
