@@ -56,7 +56,8 @@ CREATE TABLE IF NOT EXISTS messages (
     first_indexed_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     gone INTEGER NOT NULL DEFAULT 0,
-    archive_stage INTEGER NOT NULL DEFAULT 0
+    archive_stage INTEGER NOT NULL DEFAULT 0,
+    filed_at TEXT
 );
 CREATE INDEX IF NOT EXISTS messages_uid ON messages(uid);
 CREATE INDEX IF NOT EXISTS messages_sent ON messages(sent_at DESC);
@@ -162,7 +163,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
             ("data", "BLOB"),
             ("condensed", "INTEGER NOT NULL DEFAULT 0"),
         ),
-        "messages": (("archive_stage", "INTEGER NOT NULL DEFAULT 0"),),
+        "messages": (("archive_stage", "INTEGER NOT NULL DEFAULT 0"), ("filed_at", "TEXT")),
     }
     for table, columns in wanted.items():
         have = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
@@ -317,13 +318,23 @@ def upsert(conn: sqlite3.Connection, rec: dict) -> None:
         "excerpt": rec.get("excerpt", ""),
         "now": now,
     }
+    recent = (datetime.now(UTC) - timedelta(days=2)).isoformat()
+    lowered = {x.lower() for x in labels}
+    values["filed_at"] = (
+        now
+        if not lowered & {"\\inbox", "\\sent"} and str(rec.get("sent_at") or "") >= recent
+        else None
+    )
     conn.execute(
         """INSERT INTO messages (gm_msgid, uid, thread_id, message_id, sender, sender_name,
                recipients, subject, sent_at, labels, in_inbox, unread, size, excerpt,
-               first_indexed_at, updated_at)
+               first_indexed_at, updated_at, filed_at)
            VALUES (:gm_msgid, :uid, :thread_id, :message_id, :sender, :sender_name, :recipients,
-               :subject, :sent_at, :labels, :in_inbox, :unread, :size, :excerpt, :now, :now)
+               :subject, :sent_at, :labels, :in_inbox, :unread, :size, :excerpt, :now, :now,
+               :filed_at)
            ON CONFLICT(gm_msgid) DO UPDATE SET uid=excluded.uid, labels=excluded.labels,
+               filed_at=CASE WHEN excluded.in_inbox THEN NULL
+                             WHEN in_inbox THEN excluded.updated_at ELSE filed_at END,
                in_inbox=excluded.in_inbox, unread=excluded.unread, gone=0,
                updated_at=excluded.updated_at,
                thread_id=COALESCE(NULLIF(excluded.thread_id, ''), thread_id),
@@ -341,10 +352,13 @@ def update_state(conn: sqlite3.Connection, attrs: Attrs) -> bool:
     labels = json.dumps(attrs.labels)
     in_inbox = int("\\inbox" in {x.lower() for x in attrs.labels})
     cur = conn.execute(
-        "UPDATE messages SET uid=?, labels=?, in_inbox=?, unread=?, gone=0, updated_at=? "
+        "UPDATE messages SET uid=?, filed_at=CASE WHEN ? THEN NULL WHEN in_inbox THEN ? "
+        "ELSE filed_at END, labels=?, in_inbox=?, unread=?, gone=0, updated_at=? "
         "WHERE gm_msgid=? AND (labels != ? OR unread != ? OR gone != 0 OR uid != ?)",
         (
             attrs.uid,
+            in_inbox,
+            _now(),
             labels,
             in_inbox,
             int(attrs.unread),
@@ -393,11 +407,15 @@ def apply_local(
     drop = {x.lower() for x in remove or []}
     labels = [x for x in json.loads(row["labels"] or "[]") if x.lower() not in drop]
     labels += [x for x in add or [] if x.lower() not in {y.lower() for y in labels}]
+    in_inbox = int("\\inbox" in {x.lower() for x in labels})
     conn.execute(
-        "UPDATE messages SET labels=?, in_inbox=?, unread=?, updated_at=? WHERE gm_msgid=?",
+        "UPDATE messages SET filed_at=CASE WHEN ? THEN NULL WHEN in_inbox THEN ? ELSE filed_at END, "
+        "labels=?, in_inbox=?, unread=?, updated_at=? WHERE gm_msgid=?",
         (
+            in_inbox,
+            _now(),
             json.dumps(labels),
-            int("\\inbox" in {x.lower() for x in labels}),
+            in_inbox,
             row["unread"] if unread is None else int(unread),
             _now(),
             gm_msgid,
@@ -504,6 +522,18 @@ def list_messages(
         f"SELECT {_LIST_COLUMNS} FROM messages {join} WHERE {' AND '.join(where)} "
         "ORDER BY messages.sent_at DESC, messages.uid DESC LIMIT ? OFFSET ?",
         [*params, limit, offset],
+    ).fetchall()
+
+
+def recently_filed(
+    conn: sqlite3.Connection, *, hours: int = 24, limit: int = 200
+) -> list[sqlite3.Row]:
+    """Messages that left the Inbox (or arrived already filed) in the last *hours*, newest first."""
+    since = (datetime.now(UTC) - timedelta(hours=hours)).isoformat()
+    return conn.execute(
+        f"SELECT {_LIST_COLUMNS} FROM messages WHERE gone = 0 AND in_inbox = 0 "
+        "AND filed_at >= ? ORDER BY filed_at DESC, messages.uid DESC LIMIT ?",
+        (since, limit),
     ).fetchall()
 
 

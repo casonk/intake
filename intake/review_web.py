@@ -176,7 +176,7 @@ class MailApp:
             '<link rel=stylesheet href="/_portfolio/theme.css">'
             f"<style>{_STYLE}</style>"
             '<script src="/_portfolio/chrome.js" defer></script></head><body><main>'
-            f'<nav class="queues"><a href="/intake-report.html">← Intake</a><a href="/mail">Overview</a>{"".join(chips)}</nav>'
+            f'<nav class="queues"><a href="/intake-report.html">← Intake</a><a href="/mail">Overview</a><a href="/mail/filed">Filed today</a>{"".join(chips)}</nav>'
             '<form class="search" method="get" action="/mail/search">'
             f'<input type="search" name="q" value="{esc(q)}" placeholder="Search all mail" '
             'autocomplete="off"><button class="primary">Search</button></form>'
@@ -261,6 +261,8 @@ class MailApp:
             flash = self._bulk_flash(query)
             if path == "/mail":
                 return self._overview(conn, flash)
+            if path == "/mail/filed":
+                return self._filed(conn, flash)
             if path.startswith("/mail/q/"):
                 queue = path.removeprefix("/mail/q/")
                 if queue not in mailindex.QUEUES:
@@ -310,6 +312,14 @@ class MailApp:
         return self._respond(
             200, self._page("Overview", inner, conn, active=""), headers=self._cookie()
         )
+
+    def _filed(self, conn: sqlite3.Connection, flash: str = "") -> Response:
+        rows = mailindex.recently_filed(conn)
+        inner = (
+            f"{flash}<h1>Filed in the last 24 hours</h1>"
+            f"{self._list(rows, show_queue=True, back='filed')}"
+        )
+        return self._respond(200, self._page("Filed today", inner, conn), headers=self._cookie())
 
     def _queue(self, conn: sqlite3.Connection, queue: str, page: int, flash: str = "") -> Response:
         rows = mailindex.list_messages(
@@ -532,6 +542,8 @@ class MailApp:
             return self._not_found(conn)
         back = (form.get("back") or [""])[0]
         where = f"/mail/q/{back}" if back in mailindex.QUEUES else "/mail"
+        if back == "filed":
+            where = "/mail/filed"
         ids = [i for i in dict.fromkeys(form.get("id", [])) if re.fullmatch(_MSGID_RE, i)]
         ids = ids[:PAGE_SIZE]
         done = failed_in_a_row = 0
