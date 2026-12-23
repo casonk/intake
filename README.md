@@ -46,6 +46,14 @@ and the sandbox is off), a HEIC file is **unsupported, not corrupt**: it stays i
 corrupt-upload alert. With `INTAKE_EXTRACTOR=sandbox` the daemon needs no local decoder at all, because the sandbox
 image carries it.
 
+## Waiting for uploads to finish
+
+A new file in `intake/` is logged and then left alone until its size, timestamps and inode have not changed for
+`inbox_settle_seconds` (default 120); every change restarts the wait. The daemon checks every 10 seconds. A still and
+video with the same name (a Live Photo) wait for each other. An empty or unreadable file is reported as a corrupt
+upload only after `inbox_corrupt_after_seconds` (default 600). `intake process` cannot watch a file, so it skips any
+that changed within the same windows. A stall longer than the window can still pass for a finished upload.
+
 ## Parsing untrusted files in a sandbox (optional)
 
 Receipts arrive from email attachments and a shared folder, so the PDF, image and video parsers read files an

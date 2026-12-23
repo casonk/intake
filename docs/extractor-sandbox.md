@@ -14,7 +14,7 @@ daemon's process, which holds your mailbox, API keys and database.
 Anything else is an error: an unknown value never quietly means `local`.
 
 Related settings: `INTAKE_EXTRACTOR_TIMEOUT` (seconds the daemon waits, default 180) and
-`INTAKE_EXTRACTOR_MAX_BYTES` (default 100 MiB; larger files are refused before they are sent).
+`INTAKE_EXTRACTOR_MAX_BYTES` (default 250 MiB; larger files are refused before they are sent).
 
 ## What the daemon does, and does not do, in `sandbox` mode
 

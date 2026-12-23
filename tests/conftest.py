@@ -25,6 +25,13 @@ _TEST_ALIASES = _load_test_aliases()
 
 
 @pytest.fixture(autouse=True)
+def _no_inbox_wait(monkeypatch):
+    """Test files are written just before they are processed; the wait itself is covered in test_inbox_watch."""
+    monkeypatch.setattr("intake.inbox_watch.DEFAULT_SETTLE_SECONDS", 0.0)
+    monkeypatch.setattr("intake.inbox_watch.DEFAULT_BROKEN_SECONDS", 0.0)
+
+
+@pytest.fixture(autouse=True)
 def _purchaser_aliases():
     register_purchaser_aliases(_TEST_ALIASES)
     yield
