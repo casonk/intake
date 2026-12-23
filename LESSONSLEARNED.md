@@ -168,9 +168,9 @@ Unlike `CHATHISTORY.md`, this file should keep only reusable lessons that should
 - Manuals, hardware specs, warranties, and other reference documents should route under `documents/...` as non-spend records; add synthetic fixtures for new document classes before live examples arrive so receipt and finance paths stay guarded.
 - Vendor spec sheets often contain warranty-period or warranty-statement table rows; classify strong spec signals such as data sheets/product briefs before warranty signals so hardware data sheets stay under `documents/specs`.
 
-### 2026-10-19 — Career follow-ups need a separate action route
+### 2026-10-19 — Job-search follow-ups need a separate action route
 
-- Employer requests to complete a talent profile are actionable career correspondence, not evidence that any specific job application advanced. When one employer has multiple applications, preserve the request as a private shared action and list related application folders without changing statuses.
+- Employer requests to complete a talent profile are actionable job-search correspondence, not evidence that any specific job application advanced. When one employer has multiple applications, preserve the request as a private shared action and list related application folders without changing statuses.
 - Some legitimate employer action buttons use an `http` tracking link on a subdomain of the sender's domain. Preserve that link in the private action record after checking the hostname; requiring `https` for every extracted link silently drops the next step.
 
 ### 2026-11-15 — What does and does not belong in a pod
@@ -214,8 +214,8 @@ Unlike `CHATHISTORY.md`, this file should keep only reusable lessons that should
 - A `gh pr checks` loop that stops when nothing is `pending` can exit before the test jobs have registered; wait for
   the test jobs by name and compare the PR head SHA with the commit you mean to merge.
 - Restart `intake-daemon` after changing mail code: it keeps the modules it loaded at start, so a fix in the checkout changes nothing until then.
-- Recognise career mail before inbox triage can file it as a notice or promotion; take employer names from the applications career already holds rather than a hand-kept domain list.
-- Career classification rules only reach mail that is re-read: `career fetch --refile` scans the Inbox, so mail already archived under a `Career/<Kind>` label keeps its old kind until `intake career reclassify` re-runs the rules over the saved records. Strip hypothetical sentences ("if you are not selected…") before matching rejection wording, or confirmations that explain what may happen later become rejections.
+- Recognise job-search mail before inbox triage can file it as a notice or promotion; take employer names from the applications the job-search tool already holds rather than a hand-kept domain list.
+- Job-search classification rules only reach mail that is re-read: the job-search tool's `fetch --refile` scans the Inbox, so mail already archived under a per-kind job-search label keeps its old kind until the `reclassify` subcommand re-runs the rules over the saved records. Strip hypothetical sentences ("if you are not selected…") before matching rejection wording, or confirmations that explain what may happen later become rejections.
 
 ## Embedded Qdrant ignores quantization
 
