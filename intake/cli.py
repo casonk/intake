@@ -3498,8 +3498,9 @@ def _cmd_show(args: argparse.Namespace, settings: dict) -> None:
 
 
 def _mail_index_path(settings: dict) -> Path:
-    cfg = settings.get("mail_index") if isinstance(settings.get("mail_index"), dict) else {}
-    return _repo_relative_path(str(cfg.get("path") or "data/mailindex.db"))
+    from intake.mailindex import index_path  # noqa: PLC0415
+
+    return index_path(settings)
 
 
 def _mail_actions(settings: dict):

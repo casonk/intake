@@ -47,6 +47,7 @@ FLASH = {
     "filed": "Filed. Use “Return to Inbox” to undo.",
     "read": "Marked as read.",
     "unread": "Marked as unread.",
+    "ruled": "Rule saved. It applies to mail triage sees from now on.",
 }
 # The bulk form's choices; the mailbox ones are offered only when actions are on.
 BULK_ACTIONS = {
@@ -176,7 +177,7 @@ class MailApp:
             '<link rel=stylesheet href="/_portfolio/theme.css">'
             f"<style>{_STYLE}</style>"
             '<script src="/_portfolio/chrome.js" defer></script></head><body><main>'
-            f'<nav class="queues"><a href="/intake-report.html">← Intake</a><a href="/mail">Overview</a><a href="/mail/filed">Filed today</a>{"".join(chips)}</nav>'
+            f'<nav class="queues"><a href="/intake-report.html">← Intake</a><a href="/mail">Overview</a><a href="/mail/filed">Filed today</a><a href="/mail/rules">Rules</a>{"".join(chips)}</nav>'
             '<form class="search" method="get" action="/mail/search">'
             f'<input type="search" name="q" value="{esc(q)}" placeholder="Search all mail" '
             'autocomplete="off"><button class="primary">Search</button></form>'
@@ -261,6 +262,8 @@ class MailApp:
             flash = self._bulk_flash(query)
             if path == "/mail":
                 return self._overview(conn, flash)
+            if path == "/mail/rules":
+                return self._rules(conn)
             if path == "/mail/filed":
                 return self._filed(conn, flash)
             if path.startswith("/mail/q/"):
@@ -312,6 +315,29 @@ class MailApp:
         return self._respond(
             200, self._page("Overview", inner, conn, active=""), headers=self._cookie()
         )
+
+    def _rules(self, conn: sqlite3.Connection) -> Response:
+        items = "".join(
+            f"<li><div class=top><span class=from>{esc(sender)}</span>"
+            f"<span class=date>{esc(mailindex.RULE_QUEUES.get(queue, queue))}</span></div>"
+            '<form method="post" action="/mail/rules/delete">'
+            f'<input type="hidden" name="csrf" value="{esc(self.csrf_token)}">'
+            f'<input type="hidden" name="sender" value="{esc(sender)}">'
+            "<button>Remove</button></form></li>"
+            for sender, queue in mailindex.sender_rules(conn).items()
+        )
+        listing = (
+            f'<ul class="rows">{items}</ul>'
+            if items
+            else '<div class="card empty">No rules yet. Add one from a message.</div>'
+        )
+        inner = (
+            "<h1>Sender rules</h1>"
+            '<p class="muted">Used by Inbox triage. A filing rule never moves mail whose subject '
+            "is about money, security or a deadline.</p>"
+            f"{listing}"
+        )
+        return self._respond(200, self._page("Rules", inner, conn), headers=self._cookie())
 
     def _filed(self, conn: sqlite3.Connection, flash: str = "") -> Response:
         rows = mailindex.recently_filed(conn)
@@ -395,6 +421,18 @@ class MailApp:
                 "unread" if not row["unread"] else "read",
                 "Mark unread" if not row["unread"] else "Mark read",
             )
+        rule_form = ""
+        if "@" in row["sender"]:
+            current = mailindex.sender_rules(conn).get(row["sender"].lower())
+            options = "".join(
+                f'<option value="{q}"{" selected" if q == current else ""}>{esc(title)}</option>'
+                for q, title in mailindex.RULE_QUEUES.items()
+            )
+            rule_form = form(
+                "rule",
+                "Save rule",
+                f'<label>Mail from this sender: <select name="queue">{options}</select></label> ',
+            )
         flash = FLASH.get((flash_code or "").strip())
         flash_html = f'<div class="card">{esc(flash)}</div>' if flash else ""
         inner = (
@@ -412,7 +450,7 @@ class MailApp:
                 if row["summary"]
                 else ""
             )
-            + f'<div class="actions">{review_form}{action_forms}'
+            + f'<div class="actions">{review_form}{action_forms}{rule_form}'
             + (
                 f'<a class="btn" href="{esc(link)}" target="_blank" rel="noopener noreferrer">Open in Gmail</a>'
                 if link
@@ -498,14 +536,28 @@ class MailApp:
                 )
             form = {k: v[0] for k, v in parse_qs(body.decode("utf-8", "replace")).items()}
             path = urlsplit(raw_path).path.rstrip("/")
+            if path == "/mail/rules/delete":
+                mailindex.delete_sender_rule(conn, form.get("sender", ""))
+                conn.commit()
+                return Response(
+                    303, b"", headers={"Location": "/mail/rules", "Cache-Control": "no-store"}
+                )
             if path == "/mail/bulk":
                 return self._bulk(conn, body)
-            match = re.fullmatch(rf"/mail/m/({_MSGID_RE})/(review|inbox|file|read|unread)", path)
+            match = re.fullmatch(
+                rf"/mail/m/({_MSGID_RE})/(review|inbox|file|read|unread|rule)", path
+            )
             if not match:
                 return self._not_found(conn)
             msgid, action = match.groups()
-            if mailindex.get_message(conn, msgid) is None:
+            row = mailindex.get_message(conn, msgid)
+            if row is None:
                 return self._not_found(conn)
+            if action == "rule":
+                if not mailindex.set_sender_rule(conn, row["sender"], form.get("queue", "")):
+                    return self._not_found(conn)
+                conn.commit()
+                return self._see_other(msgid, "ruled")
             if action == "review":
                 mailindex.mark_reviewed(conn, msgid, form.get("reviewed") == "1")
                 conn.commit()

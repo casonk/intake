@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -220,6 +221,7 @@ def classify_headers(
     notice_subject_res: tuple[str, ...] = DEFAULT_NOTICE_SUBJECT_RES,
     file_notes: bool = True,
     travel_domains: frozenset[str] = DEFAULT_TRAVEL_DOMAINS,
+    sender_rules: dict[str, str] | None = None,
 ) -> Decision:
     """Decide what to do with one message from its headers (``headers.get(name)``)."""
     labels = {**DEFAULT_LABELS, **(labels or {})}
@@ -244,6 +246,9 @@ def classify_headers(
         return Decision("keep", REASON_SELF_NOTE)
     if CAREER_KEEP_SUBJECT_RE.search(subject):
         return Decision("keep", "career application or interview subject")
+    rule = (sender_rules or {}).get(sender)
+    if rule == "keep":
+        return Decision("keep", "your rule for this sender")
     domain = sender.rpartition("@")[2]
     if not is_bulk(headers) and any(
         domain == d or domain.endswith(f".{d}") for d in travel_domains
@@ -253,6 +258,10 @@ def classify_headers(
         return Decision("notice", "informational subject", labels["notice"])
     if HARD_KEEP_SUBJECT_RE.search(subject):
         return Decision("keep", "subject is about money, security or a deadline")
+    # A filing rule comes after the money and security check: it never hides a receipt or alert.
+    if rule in {"promos", "notices"}:
+        kind = rule.removesuffix("s")
+        return Decision(kind, "your rule for this sender", labels[kind])
     if is_bulk(headers):
         return Decision("promo", "bulk mail headers", labels["promo"])
     if SOFT_KEEP_SUBJECT_RE.search(subject):
@@ -273,6 +282,24 @@ def _within_days(headers, days: int, now: datetime | None) -> bool:
     if sent.tzinfo is None:
         sent = sent.replace(tzinfo=UTC)
     return ((now or datetime.now(UTC)) - sent).days <= days
+
+
+def _sender_rules(settings: dict) -> dict[str, str]:
+    """The rules added on the review page; none when there is no index yet."""
+    from intake import mailindex  # noqa: PLC0415
+
+    path = mailindex.index_path(settings)
+    if not path.exists():
+        return {}
+    try:
+        conn = mailindex.connect(path)
+        try:
+            return mailindex.sender_rules(conn)
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        log.warning("could not read sender rules: %s", exc)
+        return {}
 
 
 def _managed_senders() -> frozenset[str]:
@@ -368,6 +395,7 @@ def run_triage(
     travel = frozenset(
         str(d).lower() for d in cfg.get("travel_domains", DEFAULT_TRAVEL_DOMAINS) if str(d).strip()
     )
+    rules = _sender_rules(settings)
     llm_ok = [bool(cfg.get("llm", False))]
     verdicts = _load_verdicts(state_path)
     verdicts_dirty = False
@@ -411,6 +439,7 @@ def run_triage(
                 notice_subject_res=notice_res,
                 file_notes=file_notes,
                 travel_domains=travel,
+                sender_rules=rules,
             )
             sender = parseaddr(str(msg.get("From", "")))[1]
             subject = sr.decode_mime_header(msg.get("Subject"))

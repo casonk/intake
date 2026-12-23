@@ -63,6 +63,11 @@ CREATE INDEX IF NOT EXISTS messages_uid ON messages(uid);
 CREATE INDEX IF NOT EXISTS messages_sent ON messages(sent_at DESC);
 CREATE INDEX IF NOT EXISTS messages_inbox ON messages(in_inbox, reviewed_at);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sender_rules (
+    sender TEXT PRIMARY KEY,
+    queue TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS bodies (
     gm_msgid TEXT PRIMARY KEY,
     body TEXT NOT NULL,
@@ -141,6 +146,9 @@ QUEUE_TITLES = {
     "sent": "Sent",
     "archive": "Everything else",
 }
+
+
+DEFAULT_PATH = "data/mailindex.db"
 
 
 def connect(path: Path | str) -> sqlite3.Connection:
@@ -535,6 +543,40 @@ def recently_filed(
         "AND filed_at >= ? ORDER BY filed_at DESC, messages.uid DESC LIMIT ?",
         (since, limit),
     ).fetchall()
+
+
+# Where a sender rule may send mail. "keep" means: never file it.
+RULE_QUEUES = {"promos": "Promotions", "notices": "Notices", "keep": "Keep in the Inbox"}
+
+
+def set_sender_rule(conn: sqlite3.Connection, sender: str, queue: str) -> bool:
+    """Remember where triage should put mail from *sender*; False when it cannot be a rule."""
+    sender = sender.strip().lower()
+    if queue not in RULE_QUEUES or "@" not in sender or len(sender) > 254:
+        return False
+    conn.execute(
+        "INSERT INTO sender_rules (sender, queue, created_at) VALUES (?, ?, ?) "
+        "ON CONFLICT(sender) DO UPDATE SET queue=excluded.queue",
+        (sender, queue, _now()),
+    )
+    return True
+
+
+def delete_sender_rule(conn: sqlite3.Connection, sender: str) -> None:
+    conn.execute("DELETE FROM sender_rules WHERE sender=?", (sender.strip().lower(),))
+
+
+def sender_rules(conn: sqlite3.Connection) -> dict[str, str]:
+    rows = conn.execute("SELECT sender, queue FROM sender_rules ORDER BY sender").fetchall()
+    return {row["sender"]: row["queue"] for row in rows}
+
+
+def index_path(settings: dict) -> Path:
+    """Where the index lives: ``[mail_index] path``, relative to the repository."""
+    cfg = settings.get("mail_index")
+    cfg = cfg if isinstance(cfg, dict) else {}
+    path = Path(str(cfg.get("path") or DEFAULT_PATH)).expanduser()
+    return path if path.is_absolute() else Path(__file__).resolve().parents[1] / path
 
 
 def queue_counts(conn: sqlite3.Connection) -> dict[str, dict[str, int]]:

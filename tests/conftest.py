@@ -50,6 +50,13 @@ def _isolated_portfolio_site(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolated_mail_index(tmp_path_factory, monkeypatch):
+    """Never read this machine's mail index (triage looks there for sender rules)."""
+    path = tmp_path_factory.mktemp("mail-index") / "mailindex.db"
+    monkeypatch.setattr("intake.mailindex.DEFAULT_PATH", str(path))
+
+
+@pytest.fixture(autouse=True)
 def _restore_intake_logging():
     """Keep ``setup_file_logging`` (called by CLI tests) from leaking into later tests.
 
