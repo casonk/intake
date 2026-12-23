@@ -12,6 +12,10 @@ import sys
 import tempfile
 from datetime import date
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from intake.inbox_watch import InboxWatch
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _DEFAULT_DB = _REPO_ROOT / "data" / "intake.db"
@@ -1717,11 +1721,25 @@ def _cmd_process(args: argparse.Namespace, settings: dict) -> None:
         print("No files found in intake.")
         return
 
+    from intake import inbox_watch
+
+    watch = inbox_watch.AgeWatch()
+    broken_after = inbox_watch.broken_seconds(settings)
+    receipt_files, waiting = inbox_watch.split_settled(
+        receipt_files, watch, inbox_watch.settle_seconds(settings), broken_after
+    )
+    for p in waiting:
+        print(f"  Waiting: {p.name} changed too recently; run again shortly.")
+
     corrupt_files = [
         p for p in receipt_files if p.stat().st_size == 0 or _is_unreadable_receipt_image(p)
     ]
     if corrupt_files:
         receipt_files = [p for p in receipt_files if p not in corrupt_files]
+        for p in [p for p in corrupt_files if watch.quiet_seconds(p) < broken_after]:
+            print(f"  Waiting: {p.name} is empty or unreadable, possibly still uploading.")
+            corrupt_files.remove(p)
+    if corrupt_files:
         names = [p.name for p in corrupt_files]
         for p in corrupt_files:
             reason = "zero-byte" if p.stat().st_size == 0 else "unreadable"
@@ -3902,6 +3920,7 @@ def _process_inbox(
     settings: dict,
     db_path: Path,
     notified_corrupt: set[str] | None = None,
+    watch: InboxWatch | None = None,
 ) -> tuple[int, int]:
     """Process all supported files currently in the intake inbox folder.
 
@@ -3910,6 +3929,8 @@ def _process_inbox(
     *notified_corrupt* is a caller-owned set of filenames already notified;
     corrupt-file alerts are skipped for names already in it and new names are
     added so repeated daemon cycles do not re-send the same alert.
+    Only files that have stopped changing are touched: *watch* tracks that across
+    daemon cycles, and without it the time since the file last changed is used.
     """
     from intake.classify import load_merchant_aliases, load_rules
     from intake.db import init_db
@@ -3934,9 +3955,19 @@ def _process_inbox(
         )
         return 0, 0
 
+    from intake import inbox_watch
+
+    quiet = watch or inbox_watch.AgeWatch()
+    settle = inbox_watch.settle_seconds(settings)
+    broken_after = inbox_watch.broken_seconds(settings)
+    pdfs, _waiting = inbox_watch.split_settled(pdfs, quiet, settle, broken_after)
+
     corrupt = [p for p in pdfs if p.stat().st_size == 0 or _is_unreadable_receipt_image(p)]
     if corrupt:
         pdfs = [p for p in pdfs if p not in corrupt]
+        # Possibly a stalled upload: say nothing until it has been broken for longer.
+        corrupt = [p for p in corrupt if quiet.quiet_seconds(p) >= broken_after]
+    if corrupt:
         new_corrupt = [p for p in corrupt if p.name not in (notified_corrupt or set())]
         for p in corrupt:
             reason = "zero-byte" if p.stat().st_size == 0 else "unreadable"
@@ -3958,8 +3989,8 @@ def _process_inbox(
                 print(f"  [{channel}] notified {count} recipient(s) about corrupt file(s)")
             if notified_corrupt is not None:
                 notified_corrupt.update(p.name for p in new_corrupt)
-        if not pdfs:
-            return 0, 0
+    if not pdfs:
+        return 0, 0
 
     rules = load_rules()
     merchant_aliases = load_merchant_aliases()
@@ -3976,6 +4007,10 @@ def _process_inbox(
     for message in live_photo_messages:
         print(message)
     for pdf in pdfs:
+        # A long batch leaves time for an upload to resume, so look again just before touching it.
+        if quiet.quiet_seconds(pdf) < settle:
+            print(f"  [inbox] {pdf.name} changed again; leaving it for later")
+            continue
         try:
             routed = route_inbox_document(
                 pdf,
@@ -4022,6 +4057,17 @@ def _cmd_daemon(args: argparse.Namespace, settings: dict) -> None:
     stop = False
     notified_corrupt: set[str] = set()
 
+    from intake import inbox_watch
+
+    watch = inbox_watch.InboxWatch(
+        inbox_watch.settle_seconds(settings), inbox_watch.broken_seconds(settings)
+    )
+
+    def _inbox_pass(label: str) -> None:
+        ok, err = _process_inbox(settings, db_path, notified_corrupt=notified_corrupt, watch=watch)
+        watch.mark_handled()
+        print(f"[inbox] {label}: {ok} processed, {err} error(s)", flush=True)
+
     def _handle_signal(signum, frame):  # noqa: ANN001
         nonlocal stop
         print(f"\nintake daemon: received signal {signum}, shutting down…")
@@ -4050,11 +4096,11 @@ def _cmd_daemon(args: argparse.Namespace, settings: dict) -> None:
             )
         else:
             # 1. Process file inbox
-            inbox_pdfs = len(_intake_receipt_files(receipt_dir / "intake"))
-            if inbox_pdfs:
-                print(f"[inbox] {inbox_pdfs} receipt file(s) found — processing…", flush=True)
-                ok, err = _process_inbox(settings, db_path, notified_corrupt=notified_corrupt)
-                print(f"[inbox] done: {ok} processed, {err} error(s)", flush=True)
+            inbox_files = _intake_receipt_files(receipt_dir / "intake")
+            watch.observe(inbox_files)
+            if inbox_files:
+                print(f"[inbox] {len(inbox_files)} receipt file(s) found", flush=True)
+                _inbox_pass("done")
             else:
                 print("[inbox] nothing new", flush=True)
 
@@ -4068,15 +4114,6 @@ def _cmd_daemon(args: argparse.Namespace, settings: dict) -> None:
                         f"{result.html_processed} inline, {result.errors} error(s)",
                         flush=True,
                     )
-                    # Process any PDFs saved from email attachments
-                    if result.attachments_saved:
-                        ok, err = _process_inbox(
-                            settings, db_path, notified_corrupt=notified_corrupt
-                        )
-                        print(
-                            f"[inbox] post-email: {ok} processed, {err} error(s)",
-                            flush=True,
-                        )
                 except Exception as exc:  # noqa: BLE001
                     print(f"[email] ERROR: {exc}", file=sys.stderr, flush=True)
             else:
@@ -4084,11 +4121,23 @@ def _cmd_daemon(args: argparse.Namespace, settings: dict) -> None:
 
         if not stop:
             print(f"sleeping {interval}s…\n", flush=True)
-            # Sleep in small increments so SIGTERM is handled promptly
-            for _ in range(interval):
+            # Sleep in small increments so SIGTERM is handled promptly, and keep watching the inbox so a new
+            # upload is logged at once and processed as soon as it settles, without waiting for the next poll.
+            for second in range(1, interval + 1):
                 if stop:
                     break
                 time.sleep(1)
+                if second % inbox_watch.DEFAULT_POLL_SECONDS:
+                    continue
+                receipt_dir = Path(settings.get("receipt_dir", ""))
+                if not (settings.get("receipt_dir") and receipt_dir.exists()):
+                    continue
+                try:
+                    watch.observe(_intake_receipt_files(receipt_dir / "intake"))
+                    if watch.due():
+                        _inbox_pass("settled")
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[inbox] ERROR: {exc}", file=sys.stderr, flush=True)
 
     db_conn.close()
     print("intake daemon stopped.", flush=True)

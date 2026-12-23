@@ -224,3 +224,4 @@ Unlike `CHATHISTORY.md`, this file should keep only reusable lessons that should
   unset and the store does not shrink. Measure the store before and after instead of trusting a
   call that does not fail. Shrinking the vectors needs a Qdrant server, fewer points, or retiring
   them; a smaller vector datatype would also mean rescaling them in a way that distorts cosine.
+- A file is visible in the inbox from the moment its upload starts, often empty. Never read, move or report an inbox file until it has stopped changing (`intake/inbox_watch.py`); a decode check alone does not protect PDFs or videos.
