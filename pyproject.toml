@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "intake"
 version = "0.1.0"
-description = "Process, sort, and aggregate incoming receipt scans into a wholistic overview"
+description = "Automated mobile drop folder: read, file and index what you upload, including receipts, letters and documents"
 readme = "README.md"
 requires-python = ">=3.11"
 license = {text = "MIT"}

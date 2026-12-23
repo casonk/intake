@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Intake is described as what it has become: an automated mobile drop folder that files what you put in it. The inbox subfolder of `receipt_dir` is now `inbox/` (the old `intake/` name is still watched), and File Browser links default to the `intake` folder (`receipt` while `receipt_dir` still has that name).
 - Inbox files are processed only once they have stopped changing (`inbox_settle_seconds`, default 120), and an empty or unreadable file is reported as a corrupt upload only after `inbox_corrupt_after_seconds` (default 600), so uploads in progress are no longer moved or flagged.
 - Raise the per-file parser limit from 100 MiB to 250 MiB (rebuild the extractor sandbox image to apply it there).
 - Condense finance-related mail later: messages carrying a receipt/payment label (`finance_labels`, default `intake/processed`) wait `finance_condense_years` (default 10) instead of `condense_after_years`. With lossy and delete both on, the settings check now requires condensing (including `gone_wait_years`) to come before the first deletion stage.

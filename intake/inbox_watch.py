@@ -50,17 +50,17 @@ class InboxWatch:
         self.settle = settle
         self.broken = max(broken, settle)
         self._clock = clock
-        self._seen: dict[str, _Seen] = {}
+        self._seen: dict[Path, _Seen] = {}
 
     def observe(self, paths: list[Path]) -> None:
         """Record the current state of *paths*, logging new and changed files."""
         now = self._clock()
-        current: dict[str, _Seen] = {}
+        current: dict[Path, _Seen] = {}
         for path in paths:
             signature = _signature(path)
             if signature is None:
                 continue
-            seen = self._seen.get(path.name)
+            seen = self._seen.get(path)
             if seen is None:
                 print(
                     f"[inbox] new file: {path.name} ({signature[0]} bytes); "
@@ -75,12 +75,12 @@ class InboxWatch:
                     flush=True,
                 )
                 seen = _Seen(signature, now)
-            current[path.name] = seen
+            current[path] = seen
         self._seen = current
 
     def quiet_seconds(self, path: Path) -> float:
         """How long *path* has been unchanged; 0 if it is unknown or differs from what was last observed."""
-        seen = self._seen.get(path.name)
+        seen = self._seen.get(path)
         if seen is None or seen.signature != _signature(path):
             return 0.0
         return self._clock() - seen.since
@@ -116,6 +116,6 @@ def split_settled(
     A still and its video share a name (a Live Photo), so neither is taken while the other may still arrive.
     """
     quiet = {path: watch.quiet_seconds(path) for path in paths}
-    uploading = {path.stem.lower() for path, seconds in quiet.items() if seconds < settle}
-    settled = [path for path in paths if path.stem.lower() not in uploading]
+    uploading = {(p.parent, p.stem.lower()) for p, seconds in quiet.items() if seconds < settle}
+    settled = [p for p in paths if (p.parent, p.stem.lower()) not in uploading]
     return settled, [path for path in paths if path not in settled]

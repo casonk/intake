@@ -1,6 +1,6 @@
 [[jobs]]
 name = "intake-daemon"
-description = "intake receipt processor daemon"
+description = "intake drop-folder daemon"
 scope = "user"
 service_type = "simple"
 working_directory = "%h"
