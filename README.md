@@ -545,7 +545,8 @@ notifications, CI, Processed), plus full-text search and a message view with an 
 Buttons: **Mark reviewed** (local only), **Return to Inbox**, **File under** a queue, and
 **Mark read/unread**. Each is a reversible Gmail label or flag change (`[mail_index] actions =
 false` makes the page read-only); nothing is deleted, trashed, sent or unsubscribed, and a change
-is only applied after the message's identity is re-checked on the server.
+is only applied after the message's identity is re-checked on the server. Lists have checkboxes to
+apply one of these to several messages at once.
 
 Once the index exists the daemon keeps it current (new mail, label moves, read state) and adds
 one-line summaries with the local model, Inbox first. **From your phone:** the page is served by the
