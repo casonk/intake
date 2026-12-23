@@ -108,7 +108,7 @@ def test_hits_link_to_their_sources(env):
     assert mail_hit.url.startswith("https://mail.google.com/mail/u/0/#all/")
     assert mail_hit.id == "1"
     letter = next(r for r in found.results if r.source == "letters")
-    assert letter.url == "https://files.example.internal/files/receipt/r/l.jpg"
+    assert letter.url == "https://files.example.internal/files/intake/r/l.jpg"
     assert letter.id.isdigit()
     no_mail_thread = next(r for r in found.results if r.source == "mail" and not r.gone)
     assert no_mail_thread.url == ""  # no thread id, so no guessed link
