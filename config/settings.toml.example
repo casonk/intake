@@ -28,6 +28,7 @@ reports_dir = "reports"
 # [web]
 # host = "127.0.0.1"
 # port = 5200
+# uploads = true   # /upload puts files into receipt_dir/inbox; false turns it off
 
 # ── Report links (optional) ──────────────────────────────────────────────────
 # By default reports link into the Snowbridge File Browser so folder/file links

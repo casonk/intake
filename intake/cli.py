@@ -1856,6 +1856,14 @@ def _web_port(settings: dict, args_value: int | None) -> int:
     return 5200
 
 
+def _web_upload_dir(settings: dict) -> Path | None:
+    """The intake folder the web page uploads into; None when unset or ``[web] uploads = false``."""
+    web_cfg = settings.get("web", {})
+    if isinstance(web_cfg, dict) and web_cfg.get("uploads") is False:
+        return None
+    return Path(settings["receipt_dir"]) if settings.get("receipt_dir") else None
+
+
 def _cmd_serve(args: argparse.Namespace, settings: dict) -> None:
     """Serve the generated report directory over localhost HTTP."""
     if getattr(args, "install", False):
@@ -1871,6 +1879,7 @@ def _cmd_serve(args: argparse.Namespace, settings: dict) -> None:
         port=_web_port(settings, getattr(args, "port", None)),
         mail_db=_mail_index_path(settings),
         mail_actions=_mail_actions(settings),
+        upload_dir=_web_upload_dir(settings),
     )
 
 
