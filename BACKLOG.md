@@ -10,13 +10,6 @@ Mark items `[x]` when complete and move them to Done.
 
 ## Pending
 
-- [ ] [bug-sweep:2026-12-22] **Medium — reject non-finite and negative inbox wait settings before touching uploads.**
-  `settle_seconds()` accepts values such as `nan` and `-1` without validation
-  (`intake/inbox_watch.py:20-28`); both make `split_settled()` classify a newly changing file as
-  settled (`intake/inbox_watch.py:107-116`), so `intake process` and the daemon can parse or move a
-  partial upload instead of waiting (`intake/cli.py:1733-1736`, `intake/cli.py:3967-3969`). Require
-  finite, non-negative settle/corrupt thresholds (and preserve corrupt >= settle), fail with a
-  configuration error, and add regression tests for negative, NaN, infinity, and malformed values.
 - [ ] [codecov:2026-12-20] **Raise patch coverage on PR #75: 41.1111% patched, 53 changed lines have no test coverage.** Files: intake/cli.py (51 missing, 1.92%), intake/semantic_show.py (2 missing, 94.59%). Add tests for the uncovered lines. (codecov-pr:75, https://github.com/casonk/intake/pull/75#issuecomment-7882891916)
 - [ ] [codecov:2026-12-19] **Raise patch coverage on PR #68: 7.94979% patched, 220 changed lines have no test coverage.** Files: intake/semantic.py (142 missing, 0%), intake/job_search_mail.py (50 missing, 18.03%), intake/cli.py (26 missing, 0%), intake/inbox_triage.py (2 missing, 80%). Add tests for the uncovered lines. (codecov-pr:68, https://github.com/casonk/intake/pull/68#issuecomment-7863068283)
 - [ ] [codecov:2026-11-25] **Raise patch coverage on PR #59: 89.7436% patched, 4 changed lines have no test coverage.** Files: intake/cli.py (2 missing, 0%), intake/promo_digest.py (2 missing, 94.59%). Add tests for the uncovered lines. (codecov-pr:59, https://github.com/casonk/intake/pull/59#issuecomment-7155186079)
