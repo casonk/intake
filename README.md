@@ -535,6 +535,10 @@ than brittle newsletter section headings, which change between editions.
 To install the daily 8 p.m. user timer through clockwork, run `intake newsletter
 --install-timer`, then `systemctl --user enable --now intake-newsletter.timer`.
 
+To clear a backlog of old automated mail, `intake email sweep` lists what it would file from mail older
+than 90 days (`--older-than-days`), and `--apply` files it (`--limit` per run, default 200). It files
+only promotions, notices and portfolio mail, with the same header rules as triage.
+
 ### Email review page
 
 `intake serve` also serves a private review page at `/mail` over a local, searchable index of the
@@ -545,7 +549,11 @@ notifications, CI, Processed), plus full-text search and a message view with an 
 Buttons: **Mark reviewed** (local only), **Return to Inbox**, **File under** a queue, and
 **Mark read/unread**. Each is a reversible Gmail label or flag change (`[mail_index] actions =
 false` makes the page read-only); nothing is deleted, trashed, sent or unsubscribed, and a change
-is only applied after the message's identity is re-checked on the server.
+is only applied after the message's identity is re-checked on the server. Lists have checkboxes to
+apply one of these to several messages at once. **Filed today** lists what left the Inbox in the last
+24 hours. A message page can save a **sender rule** that Inbox triage follows (file under Promotions
+or Notices, or keep in the Inbox), listed and removable under **Rules**; a filing rule never moves
+mail whose subject is about money, security or a deadline.
 
 Once the index exists the daemon keeps it current (new mail, label moves, read state) and adds
 one-line summaries with the local model, Inbox first. **From your phone:** the page is served by the

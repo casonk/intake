@@ -75,3 +75,18 @@ def test_a_scan_shows_its_text_translation_and_file_link(conns):
         semantic_show.show_scan(ocr, "photos", 1, base_url=None, root_path="r")
     with pytest.raises(SemanticError):
         semantic_show.show_scan(ocr, "receipts", 9999, base_url=None, root_path="r")
+
+
+def test_unreadable_stored_labels_are_shown_as_none(tmp_path, monkeypatch):
+    from intake import mailindex, semantic_show
+
+    conn = mailindex.connect(tmp_path / "labels.db")
+    mailindex.upsert(
+        conn,
+        {"gm_msgid": "9", "uid": 9, "sender": "a@example.com", "subject": "s", "labels": "[]"},
+    )
+    conn.execute("UPDATE messages SET labels='not json' WHERE gm_msgid='9'")
+    monkeypatch.setattr(mailindex, "row_queue", lambda row: "needs")  # it parses labels too
+    record = semantic_show.show_mail(conn, "9")
+    assert not any("not json" in str(value) for _, value in record["meta"])
+    conn.close()

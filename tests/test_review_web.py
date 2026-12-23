@@ -381,7 +381,8 @@ def test_action_buttons_only_exist_when_actions_are_configured(server, action_se
     assert "Return to Inbox" not in req(plain, "GET", "/mail/m/2")[1]
     _, inbox_msg, _ = req(httpd, "GET", "/mail/m/3")
     assert "File under" in inbox_msg and "Return to Inbox" not in inbox_msg
-    assert inbox_msg.count("<option") == 4 and 'value="ci"' not in inbox_msg
+    file_form = inbox_msg.split("/mail/m/3/file", 1)[1].split("</form>", 1)[0]
+    assert file_form.count("<option") == 4 and 'value="ci"' not in inbox_msg
     _, filed_msg, _ = req(httpd, "GET", "/mail/m/2")
     assert "Return to Inbox" in filed_msg and "File under" not in filed_msg
 

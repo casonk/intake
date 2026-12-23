@@ -6,6 +6,9 @@ import pytest
 import toml
 
 from intake.purchaser import register_purchaser_aliases
+from tests import fake_qdrant
+
+fake_qdrant.install()
 
 # Purchaser-alias test data follows the same local-config convention as
 # config/settings.toml / config/categories.toml: real name-condensation data
@@ -44,6 +47,13 @@ def _isolated_portfolio_site(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("PORTFOLIO_STORE", str(tmp_path_factory.mktemp("portfolio-store")))
     monkeypatch.delenv("PORTFOLIO_SITE_DIR", raising=False)
     monkeypatch.delenv("PORTFOLIO_ALLOWED_HOSTS", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_mail_index(tmp_path_factory, monkeypatch):
+    """Never read this machine's mail index (triage looks there for sender rules)."""
+    path = tmp_path_factory.mktemp("mail-index") / "mailindex.db"
+    monkeypatch.setattr("intake.mailindex.DEFAULT_PATH", str(path))
 
 
 @pytest.fixture(autouse=True)

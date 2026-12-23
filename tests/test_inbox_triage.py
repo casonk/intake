@@ -554,3 +554,21 @@ def test_a_message_returned_to_the_inbox_is_not_filed_again(db):
     sr, config, _ = _env(msgs, moved, read)
     result = run_triage(sr, config, {"email": {}}, db, verbose=False)
     assert moved == [] and result.by_kind["promo"] == 0
+
+
+def test_trip_mail_is_copied_to_the_travel_label_and_stays(db):
+    moved, read, copied = [], [], []
+    messages = {1: _raw("automated@airbnb.com", "Your reservation is confirmed")}
+    sr, config, conn = _env(messages, moved, read)
+    conn.create = lambda label: None
+    uid = conn.uid
+
+    def recording(command, *args):
+        if command == "copy":
+            copied.append(args)
+            return ("OK", [])
+        return uid(command, *args)
+
+    conn.uid = recording
+    run_triage(sr, config, {"email": {}}, db, dry_run=False)
+    assert copied == [("1", "intake/travel")] and moved == []

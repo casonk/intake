@@ -1,6 +1,10 @@
 ## Unreleased
 
 ### Changed
+- Add `intake email sweep [--older-than-days 90] [--limit 200] [--apply]`: a one-off pass over old Inbox mail that files only promotions, automated notices and portfolio mail (header rules and your sender rules, no model), keeps everything else, and prints a plan unless `--apply` is given. Moves keep mail unread and are reversible.
+- Review page: add a per-sender rule from a message (file under Promotions or Notices, or always keep in the Inbox) and remove it on the new **Rules** page. Inbox triage applies them to mail it has not judged yet; a filing rule never moves mail whose subject is about money, security or a deadline.
+- Review page: a **Filed today** list of what left the Inbox (or arrived already filed) in the last 24 hours, so triage can be checked at a glance. The mail index gains a `filed_at` column, added to existing databases on open; only moves seen from now on are listed.
+- Review page: select several messages in a list and mark them reviewed, return, file or mark read/unread together. Local "mark reviewed" for 40 messages, including the reload, took p50 8 ms and p95 10 ms on a synthetic 5,000-message index; mailbox choices run one reversible change at a time and stop after three failures in a row.
 - CI: jobs are skipped when a change cannot affect them (rules in `ci.yml`).
 - Fix: the K3s peer isolation check could report "peer test did not run" for a blocked peer, depending on log line order.
 

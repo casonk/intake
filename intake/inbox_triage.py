@@ -27,9 +27,10 @@ from __future__ import annotations
 import json
 import logging
 import re
+import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from email import message_from_bytes
 from email.policy import default as default_policy
 from email.utils import getaddresses, parseaddr, parsedate_to_datetime
@@ -220,6 +221,7 @@ def classify_headers(
     notice_subject_res: tuple[str, ...] = DEFAULT_NOTICE_SUBJECT_RES,
     file_notes: bool = True,
     travel_domains: frozenset[str] = DEFAULT_TRAVEL_DOMAINS,
+    sender_rules: dict[str, str] | None = None,
 ) -> Decision:
     """Decide what to do with one message from its headers (``headers.get(name)``)."""
     labels = {**DEFAULT_LABELS, **(labels or {})}
@@ -244,6 +246,9 @@ def classify_headers(
         return Decision("keep", REASON_SELF_NOTE)
     if CAREER_KEEP_SUBJECT_RE.search(subject):
         return Decision("keep", "career application or interview subject")
+    rule = (sender_rules or {}).get(sender)
+    if rule == "keep":
+        return Decision("keep", "your rule for this sender")
     domain = sender.rpartition("@")[2]
     if not is_bulk(headers) and any(
         domain == d or domain.endswith(f".{d}") for d in travel_domains
@@ -253,6 +258,10 @@ def classify_headers(
         return Decision("notice", "informational subject", labels["notice"])
     if HARD_KEEP_SUBJECT_RE.search(subject):
         return Decision("keep", "subject is about money, security or a deadline")
+    # A filing rule comes after the money and security check: it never hides a receipt or alert.
+    if rule in {"promos", "notices"}:
+        kind = rule.removesuffix("s")
+        return Decision(kind, "your rule for this sender", labels[kind])
     if is_bulk(headers):
         return Decision("promo", "bulk mail headers", labels["promo"])
     if SOFT_KEEP_SUBJECT_RE.search(subject):
@@ -273,6 +282,24 @@ def _within_days(headers, days: int, now: datetime | None) -> bool:
     if sent.tzinfo is None:
         sent = sent.replace(tzinfo=UTC)
     return ((now or datetime.now(UTC)) - sent).days <= days
+
+
+def _sender_rules(settings: dict) -> dict[str, str]:
+    """The rules added on the review page; none when there is no index yet."""
+    from intake import mailindex  # noqa: PLC0415
+
+    path = mailindex.index_path(settings)
+    if not path.exists():
+        return {}
+    try:
+        conn = mailindex.connect(path)
+        try:
+            return mailindex.sender_rules(conn)
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        log.warning("could not read sender rules: %s", exc)
+        return {}
 
 
 def _managed_senders() -> frozenset[str]:
@@ -342,8 +369,14 @@ def run_triage(
     since_days: int | None = None,
     limit: int | None = None,
     state_path: Path | None = None,
+    older_than_days: int | None = None,
 ) -> TriageResult:
-    """Triage Inbox mail not yet judged by any intake pass; returns what was decided."""
+    """Triage Inbox mail not yet judged by any intake pass; returns what was decided.
+
+    With *older_than_days* this is the one-off sweep of the backlog: mail dated before that many
+    days ago, oldest first, filing only promotions, notices and portfolio mail by header rules
+    (no model). *limit* then counts messages filed, so repeated runs work through the backlog.
+    """
     from intake.db import (  # noqa: PLC0415
         is_email_message_id_processed,
         is_email_processed,
@@ -354,6 +387,9 @@ def run_triage(
 
     cfg = (settings.get("email") or {}).get("triage") or {}
     since_days = int(since_days if since_days is not None else cfg.get("since_days", 30))
+    sweeping = older_than_days is not None
+    if sweeping and older_than_days < 1:
+        raise ValueError("older_than_days must be at least 1")
     limit = int(limit if limit is not None else cfg.get("limit", 200))
     labels = {**DEFAULT_LABELS, **{k: v for k, v in (cfg.get("labels") or {}).items() if v}}
     own = {str(a).lower() for a in cfg.get("own_addresses", [])}
@@ -368,7 +404,8 @@ def run_triage(
     travel = frozenset(
         str(d).lower() for d in cfg.get("travel_domains", DEFAULT_TRAVEL_DOMAINS) if str(d).strip()
     )
-    llm_ok = [bool(cfg.get("llm", False))]
+    rules = _sender_rules(settings)
+    llm_ok = [bool(cfg.get("llm", False)) and not sweeping]
     verdicts = _load_verdicts(state_path)
     verdicts_dirty = False
 
@@ -378,14 +415,22 @@ def run_triage(
         status, _ = select_mailbox(conn, mailbox, readonly=dry_run)
         if status != "OK":
             return result
-        terms = sr.build_search_terms(since_days=since_days)
+        if sweeping:
+            before = datetime.now(UTC) - timedelta(days=older_than_days)
+            terms = ["BEFORE", before.strftime("%d-%b-%Y")]
+        else:
+            terms = sr.build_search_terms(since_days=since_days)
         status, data = conn.uid("search", config.imap.search_charset, *terms)
         if status != "OK":
             return result
-        uids = sorted(sr.parse_int_uid_list(data), reverse=True)
+        uids = sorted(sr.parse_int_uid_list(data), reverse=not sweeping)
         needs_expunge = False
         for uid in uids:
-            if result.examined >= limit:
+            if (
+                sum(n for k, n in result.by_kind.items() if k != "keep")
+                if sweeping
+                else result.examined
+            ) >= limit:
                 break
             if is_email_processed(db_conn, uid, mailbox):
                 continue
@@ -411,7 +456,10 @@ def run_triage(
                 notice_subject_res=notice_res,
                 file_notes=file_notes,
                 travel_domains=travel,
+                sender_rules=rules,
             )
+            if sweeping and decision.kind not in {"keep", "promo", "notice", "notify"}:
+                decision = Decision("keep", "the sweep leaves this kind alone")
             sender = parseaddr(str(msg.get("From", "")))[1]
             subject = sr.decode_mime_header(msg.get("Subject"))
             key = f"{mailbox}:{uid}"

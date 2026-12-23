@@ -47,7 +47,20 @@ FLASH = {
     "filed": "Filed. Use “Return to Inbox” to undo.",
     "read": "Marked as read.",
     "unread": "Marked as unread.",
+    "ruled": "Rule saved. It applies to mail triage sees from now on.",
 }
+# The bulk form's choices; the mailbox ones are offered only when actions are on.
+BULK_ACTIONS = {
+    "reviewed": "Mark reviewed",
+    "inbox": "Return to Inbox",
+    "file:promos": "File under Promotions",
+    "file:notices": "File under Notices",
+    "file:notes": "File under Notes",
+    "file:notify": "File under Portfolio notifications",
+    "read": "Mark read",
+    "unread": "Mark unread",
+}
+BULK_GIVE_UP_AFTER = 3  # consecutive failures: the mailbox is down, so stop asking
 
 
 @dataclass
@@ -99,6 +112,7 @@ pre.body{white-space:pre-wrap;word-break:break-word;padding:12px;border:1px soli
 h1{font-size:20px;margin:0 0 12px}.card{padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--surface);margin:0 0 12px}
 .pager{display:flex;justify-content:space-between;margin:12px 0}.empty{padding:24px;text-align:center;color:var(--muted)}
 .actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+ul.rows li.pick{display:flex;gap:10px;align-items:flex-start}ul.rows li.pick>div{flex:1;min-width:0}
 """
 
 
@@ -163,7 +177,7 @@ class MailApp:
             '<link rel=stylesheet href="/_portfolio/theme.css">'
             f"<style>{_STYLE}</style>"
             '<script src="/_portfolio/chrome.js" defer></script></head><body><main>'
-            f'<nav class="queues"><a href="/intake-report.html">← Intake</a><a href="/mail">Overview</a>{"".join(chips)}</nav>'
+            f'<nav class="queues"><a href="/intake-report.html">← Intake</a><a href="/mail">Overview</a><a href="/mail/filed">Filed today</a><a href="/mail/rules">Rules</a>{"".join(chips)}</nav>'
             '<form class="search" method="get" action="/mail/search">'
             f'<input type="search" name="q" value="{esc(q)}" placeholder="Search all mail" '
             'autocomplete="off"><button class="primary">Search</button></form>'
@@ -175,7 +189,7 @@ class MailApp:
     # -- rendering -----------------------------------------------------------------------
 
     @staticmethod
-    def _row(row: sqlite3.Row, *, show_queue: bool = False) -> str:
+    def _row(row: sqlite3.Row, *, show_queue: bool = False, selectable: bool = False) -> str:
         who = row["sender_name"] or row["sender"] or "(unknown sender)"
         snippet = row["summary"] or " ".join((row["preview"] or "").split())[:180]
         queue = (
@@ -183,19 +197,42 @@ class MailApp:
             if show_queue
             else ""
         )
-        cls = ' class="unread"' if row["unread"] else ""
+        classes = " ".join(c for c, on in (("unread", row["unread"]), ("pick", selectable)) if on)
+        cls = f' class="{classes}"' if classes else ""
+        pick = (
+            f'<input type="checkbox" name="id" value="{esc(row["gm_msgid"])}" '
+            f'aria-label="Select {esc(row["subject"] or "message")}">'
+            if selectable
+            else ""
+        )
         return (
-            f"<li{cls}><div class=top><span class=from>{esc(who)}</span>"
+            f"<li{cls}>{pick}<div><div class=top><span class=from>{esc(who)}</span>"
             f"<span class=date>{esc(_when(row['sent_at']))}</span></div>"
             f'<a class=subj href="/mail/m/{esc(row["gm_msgid"])}">{queue}'
             f"{esc(row['subject'] or '(no subject)')}</a>"
-            f"<div class=snippet>{esc(snippet)}</div></li>"
+            f"<div class=snippet>{esc(snippet)}</div></div></li>"
         )
 
-    def _list(self, rows: list[sqlite3.Row], *, show_queue: bool = False) -> str:
+    def _list(self, rows: list[sqlite3.Row], *, show_queue: bool = False, back: str = "") -> str:
+        """The message rows; with *back* (where to return) they can be selected and acted on."""
         if not rows:
             return '<div class="card empty">Nothing here.</div>'
-        return f'<ul class="rows">{"".join(self._row(r, show_queue=show_queue) for r in rows)}</ul>'
+        items = "".join(self._row(r, show_queue=show_queue, selectable=bool(back)) for r in rows)
+        listing = f'<ul class="rows">{items}</ul>'
+        if not back:
+            return listing
+        options = "".join(
+            f'<option value="{value}">{esc(label)}</option>'
+            for value, label in BULK_ACTIONS.items()
+            if self.actions is not None or value == "reviewed"
+        )
+        return (
+            '<form method="post" action="/mail/bulk">'
+            f'<input type="hidden" name="csrf" value="{esc(self.csrf_token)}">'
+            f'<input type="hidden" name="back" value="{esc(back)}">{listing}'
+            f'<div class="actions"><select name="action">{options}</select>'
+            "<button>Apply to selected</button></div></form>"
+        )
 
     @staticmethod
     def _pager(base: str, page: int, has_next: bool) -> str:
@@ -222,13 +259,18 @@ class MailApp:
         page = max(1, int(raw_page)) if raw_page.isdigit() and len(raw_page) < 6 else 1
         conn = self._connect()
         try:
+            flash = self._bulk_flash(query)
             if path == "/mail":
-                return self._overview(conn)
+                return self._overview(conn, flash)
+            if path == "/mail/rules":
+                return self._rules(conn)
+            if path == "/mail/filed":
+                return self._filed(conn, flash)
             if path.startswith("/mail/q/"):
                 queue = path.removeprefix("/mail/q/")
                 if queue not in mailindex.QUEUES:
                     return self._not_found(conn)
-                return self._queue(conn, queue, page)
+                return self._queue(conn, queue, page, flash)
             if path == "/mail/search":
                 return self._search(conn, (query.get("q") or [""])[0][:200], page)
             if path.startswith("/mail/m/"):
@@ -244,7 +286,18 @@ class MailApp:
             404, self._page("Not found", '<div class="card empty">Not found.</div>', conn)
         )
 
-    def _overview(self, conn: sqlite3.Connection) -> Response:
+    @staticmethod
+    def _bulk_flash(query: dict) -> str:
+        """The outcome of a bulk action, rebuilt from two counts so nothing is reflected."""
+        done, failed = ((query.get(k) or [""])[0] for k in ("done_count", "failed_count"))
+        if not (done.isdigit() and failed.isdigit() and len(done + failed) < 8):
+            return ""
+        text = f"Applied to {int(done)} message(s)."
+        if int(failed):
+            text += f" {int(failed)} failed or were not attempted; run a mail sync and try again."
+        return f'<div class="card">{text}</div>'
+
+    def _overview(self, conn: sqlite3.Connection, flash: str = "") -> Response:
         counts = mailindex.queue_counts(conn)
         needs = mailindex.list_messages(conn, queue="needs", limit=PAGE_SIZE)
         cards = "".join(
@@ -254,8 +307,8 @@ class MailApp:
             if q not in ("needs", "reviewed") and counts[q]["total"]
         )
         inner = (
-            f'<h1>Needs you <span class="muted">({counts["needs"]["total"]})</span></h1>'
-            f"{self._list(needs)}"
+            f'{flash}<h1>Needs you <span class="muted">({counts["needs"]["total"]})</span></h1>'
+            f"{self._list(needs, back='overview')}"
             f"{self._pager('/mail/q/needs', 1, counts['needs']['total'] > PAGE_SIZE)}"
             f'<h1 style="margin-top:22px">Filed</h1>{cards or self._list([])}'
         )
@@ -263,12 +316,44 @@ class MailApp:
             200, self._page("Overview", inner, conn, active=""), headers=self._cookie()
         )
 
-    def _queue(self, conn: sqlite3.Connection, queue: str, page: int) -> Response:
+    def _rules(self, conn: sqlite3.Connection) -> Response:
+        items = "".join(
+            f"<li><div class=top><span class=from>{esc(sender)}</span>"
+            f"<span class=date>{esc(mailindex.RULE_QUEUES.get(queue, queue))}</span></div>"
+            '<form method="post" action="/mail/rules/delete">'
+            f'<input type="hidden" name="csrf" value="{esc(self.csrf_token)}">'
+            f'<input type="hidden" name="sender" value="{esc(sender)}">'
+            "<button>Remove</button></form></li>"
+            for sender, queue in mailindex.sender_rules(conn).items()
+        )
+        listing = (
+            f'<ul class="rows">{items}</ul>'
+            if items
+            else '<div class="card empty">No rules yet. Add one from a message.</div>'
+        )
+        inner = (
+            "<h1>Sender rules</h1>"
+            '<p class="muted">Used by Inbox triage. A filing rule never moves mail whose subject '
+            "is about money, security or a deadline.</p>"
+            f"{listing}"
+        )
+        return self._respond(200, self._page("Rules", inner, conn), headers=self._cookie())
+
+    def _filed(self, conn: sqlite3.Connection, flash: str = "") -> Response:
+        rows = mailindex.recently_filed(conn)
+        inner = (
+            f"{flash}<h1>Filed in the last 24 hours</h1>"
+            f"{self._list(rows, show_queue=True, back='filed')}"
+        )
+        return self._respond(200, self._page("Filed today", inner, conn), headers=self._cookie())
+
+    def _queue(self, conn: sqlite3.Connection, queue: str, page: int, flash: str = "") -> Response:
         rows = mailindex.list_messages(
             conn, queue=queue, limit=PAGE_SIZE + 1, offset=(page - 1) * PAGE_SIZE
         )
         inner = (
-            f"<h1>{esc(mailindex.QUEUE_TITLES[queue])}</h1>{self._list(rows[:PAGE_SIZE])}"
+            f"{flash}<h1>{esc(mailindex.QUEUE_TITLES[queue])}</h1>"
+            f"{self._list(rows[:PAGE_SIZE], back=queue)}"
             f"{self._pager(f'/mail/q/{queue}', page, len(rows) > PAGE_SIZE)}"
         )
         return self._respond(
@@ -336,6 +421,18 @@ class MailApp:
                 "unread" if not row["unread"] else "read",
                 "Mark unread" if not row["unread"] else "Mark read",
             )
+        rule_form = ""
+        if "@" in row["sender"]:
+            current = mailindex.sender_rules(conn).get(row["sender"].lower())
+            options = "".join(
+                f'<option value="{q}"{" selected" if q == current else ""}>{esc(title)}</option>'
+                for q, title in mailindex.RULE_QUEUES.items()
+            )
+            rule_form = form(
+                "rule",
+                "Save rule",
+                f'<label>Mail from this sender: <select name="queue">{options}</select></label> ',
+            )
         flash = FLASH.get((flash_code or "").strip())
         flash_html = f'<div class="card">{esc(flash)}</div>' if flash else ""
         inner = (
@@ -353,7 +450,7 @@ class MailApp:
                 if row["summary"]
                 else ""
             )
-            + f'<div class="actions">{review_form}{action_forms}'
+            + f'<div class="actions">{review_form}{action_forms}{rule_form}'
             + (
                 f'<a class="btn" href="{esc(link)}" target="_blank" rel="noopener noreferrer">Open in Gmail</a>'
                 if link
@@ -439,12 +536,28 @@ class MailApp:
                 )
             form = {k: v[0] for k, v in parse_qs(body.decode("utf-8", "replace")).items()}
             path = urlsplit(raw_path).path.rstrip("/")
-            match = re.fullmatch(rf"/mail/m/({_MSGID_RE})/(review|inbox|file|read|unread)", path)
+            if path == "/mail/rules/delete":
+                mailindex.delete_sender_rule(conn, form.get("sender", ""))
+                conn.commit()
+                return Response(
+                    303, b"", headers={"Location": "/mail/rules", "Cache-Control": "no-store"}
+                )
+            if path == "/mail/bulk":
+                return self._bulk(conn, body)
+            match = re.fullmatch(
+                rf"/mail/m/({_MSGID_RE})/(review|inbox|file|read|unread|rule)", path
+            )
             if not match:
                 return self._not_found(conn)
             msgid, action = match.groups()
-            if mailindex.get_message(conn, msgid) is None:
+            row = mailindex.get_message(conn, msgid)
+            if row is None:
                 return self._not_found(conn)
+            if action == "rule":
+                if not mailindex.set_sender_rule(conn, row["sender"], form.get("queue", "")):
+                    return self._not_found(conn)
+                conn.commit()
+                return self._see_other(msgid, "ruled")
             if action == "review":
                 mailindex.mark_reviewed(conn, msgid, form.get("reviewed") == "1")
                 conn.commit()
@@ -472,6 +585,42 @@ class MailApp:
             return self._see_other(msgid, code)
         finally:
             conn.close()
+
+    def _bulk(self, conn: sqlite3.Connection, body: bytes) -> Response:
+        """Apply one choice to the selected messages, one reversible action at a time."""
+        form = parse_qs(body.decode("utf-8", "replace"))
+        action = (form.get("action") or [""])[0]
+        if action not in BULK_ACTIONS or (self.actions is None and action != "reviewed"):
+            return self._not_found(conn)
+        back = (form.get("back") or [""])[0]
+        where = f"/mail/q/{back}" if back in mailindex.QUEUES else "/mail"
+        if back == "filed":
+            where = "/mail/filed"
+        ids = [i for i in dict.fromkeys(form.get("id", [])) if re.fullmatch(_MSGID_RE, i)]
+        ids = ids[:PAGE_SIZE]
+        done = failed_in_a_row = 0
+        for msgid in ids:
+            if failed_in_a_row >= BULK_GIVE_UP_AFTER:
+                break
+            if mailindex.get_message(conn, msgid) is None:
+                continue
+            try:
+                if action == "reviewed":
+                    mailindex.mark_reviewed(conn, msgid)
+                    conn.commit()
+                elif action == "inbox":
+                    self.actions.return_to_inbox(msgid)
+                elif action.startswith("file:"):
+                    self.actions.file_under(msgid, action.removeprefix("file:"))
+                else:
+                    self.actions.set_read(msgid, action == "read")
+            except MailActionError:
+                failed_in_a_row += 1
+                continue
+            failed_in_a_row = 0
+            done += 1
+        where += f"?done_count={done}&failed_count={len(ids) - done}"
+        return Response(303, b"", headers={"Location": where, "Cache-Control": "no-store"})
 
     @staticmethod
     def _see_other(msgid: str, code: str) -> Response:
