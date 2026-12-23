@@ -278,6 +278,16 @@ By default `intake serve` reads `[web].host` / `[web].port` from
 `config/settings.toml` and serves `reports/`, redirecting `/` to
 `/intake-report.html` when that file exists.
 
+**Upload from a phone or browser** at `/upload` on the same site. Each file is
+written to a hidden temporary file in `inbox/` and only appears under its name
+once every byte has arrived, so a broken transfer leaves nothing behind. The
+page says for each file whether it was received; anything other than
+"Received" means it was not confirmed. The check covers the transfer and the
+file's leading bytes, not a full decode, which the daemon still does. Uploads
+are limited to 250 MiB a file, are not resumable, and never overwrite. They are
+off when the server is bound beyond loopback with no registered hostname, or
+with `[web] uploads = false`.
+
 **Resolve the OpenAI key** from KeePassXC via auto-pass directly in
 `config/settings.toml`:
 
