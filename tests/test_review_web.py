@@ -471,3 +471,18 @@ def test_csrf_cookie_is_secure_only_behind_the_tls_ingress(server):
     behind_tls = req(httpd, "GET", "/mail", headers={"X-Forwarded-Proto": "https"})[2]["set-cookie"]
     assert "Secure" not in plain and "Secure" in behind_tls
     assert "HttpOnly" in behind_tls and "SameSite=Strict" in behind_tls
+
+
+def test_a_partial_action_does_not_claim_nothing_changed(action_server, monkeypatch):
+    from intake.mail_actions import MailActionError
+
+    httpd, actions = action_server
+
+    def partial_move(gm):
+        raise MailActionError("Only part of the change was made.", partial=True)
+
+    monkeypatch.setattr(actions, "return_to_inbox", partial_move)
+    cookie, token = token_and_cookie(httpd, "/mail/m/2")
+    status, body, _ = post(httpd, "/mail/m/2/inbox", {"csrf": token}, cookie=cookie)
+    assert status == 409 and "Only part of the change was made." in body
+    assert "Nothing was changed" not in body

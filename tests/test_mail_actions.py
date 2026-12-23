@@ -172,3 +172,54 @@ def test_nothing_destructive_is_ever_issued(index):
         assert forbidden not in wire, forbidden
     assert all(c[2] is False for c in fake.commands if c[0] == "select"), "opened for writing"
     assert all(c[1] == mi.ALL_MAIL for c in fake.commands if c[0] == "select")
+
+
+class PartialImap(FakeImap):
+    """The first STORE works; the removal is refused or the connection drops."""
+
+    def __init__(self, msgids, failure):
+        super().__init__(msgids)
+        self.failure = failure
+
+    def uid(self, command, *args):
+        result = super().uid(command, *args)
+        if command == "store" and args[1] == "-X-GM-LABELS":
+            if self.failure == "drop":
+                raise OSError("connection reset")
+            return ("NO", [b"refused"])
+        return result
+
+
+@pytest.mark.parametrize("failure", ["refuse", "drop"])
+def test_add_succeeds_remove_fails_is_reported_and_the_index_follows(index, failure):
+    fake = PartialImap({11: "1001"}, failure)
+    with pytest.raises(MailActionError) as exc:
+        make(index, fake).file_under("1001", "promos")
+    assert "nothing was changed" not in str(exc.value).lower()
+    assert "mail sync" in str(exc.value)
+    assert exc.value.partial
+    labels, row = labels_of(index, "1001")
+    assert labels == ["\\Inbox", "intake/promos"], "the confirmed half is mirrored"
+    assert row["in_inbox"] == 1, "so the action is still offered for a retry"
+
+
+def test_a_dropped_first_store_is_not_reported_as_unchanged(index):
+    class Drop(FakeImap):
+        def uid(self, command, *args):
+            if command == "store":
+                raise OSError("connection reset")
+            return super().uid(command, *args)
+
+    with pytest.raises(MailActionError) as exc:
+        make(index, Drop({11: "1001"})).file_under("1001", "promos")
+    assert exc.value.partial and "nothing was changed" not in str(exc.value).lower()
+    assert labels_of(index, "1001")[0] == ["\\Inbox"]
+
+
+def test_a_failing_logout_after_a_complete_change_is_a_success(index):
+    class BadExit(FakeImap):
+        def __exit__(self, *a):
+            raise OSError("logout failed")
+
+    assert make(index, BadExit({11: "1001"})).file_under("1001", "promos") == "filed"
+    assert labels_of(index, "1001")[0] == ["intake/promos"]

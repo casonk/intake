@@ -1,5 +1,9 @@
 """Uploads in progress are logged and waited for, not processed or reported."""
 
+from types import SimpleNamespace
+
+import pytest
+
 from intake import cli, inbox_watch
 
 
@@ -89,3 +93,33 @@ def test_one_shot_run_skips_a_fresh_file(tmp_path):
     settings = {"receipt_dir": str(tmp_path), "inbox_settle_seconds": 120}
     assert cli._process_inbox(settings, tmp_path / "db.sqlite") == (0, 0)
     assert (inbox / "a.pdf").exists()
+
+
+@pytest.mark.parametrize("key", ["inbox_settle_seconds", "inbox_corrupt_after_seconds"])
+@pytest.mark.parametrize(
+    "value", [-1, float("nan"), float("inf"), float("-inf"), "nan", "soon", "", True, [5], None]
+)
+def test_unusable_wait_settings_are_refused(key, value):
+    with pytest.raises(ValueError, match=key):
+        inbox_watch.broken_seconds({key: value})
+
+
+def test_wait_settings_keep_corrupt_at_least_settle():
+    settings = {"inbox_settle_seconds": 900, "inbox_corrupt_after_seconds": 0}
+    assert inbox_watch.settle_seconds(settings) == 900
+    assert inbox_watch.broken_seconds(settings) == 900
+    assert inbox_watch.settle_seconds({"inbox_settle_seconds": 0}) == 0
+
+
+def test_process_refuses_a_bad_wait_setting_before_touching_uploads(tmp_path, capsys):
+    upload = tmp_path / "inbox" / "partial.pdf"
+    upload.parent.mkdir()
+    upload.write_bytes(b"")
+    args = SimpleNamespace(receipt_dir=str(tmp_path), db=str(tmp_path / "x.db"))
+
+    with pytest.raises(SystemExit) as exc:
+        cli._cmd_process(args, {"inbox_settle_seconds": -1})
+
+    assert exc.value.code == 1
+    assert "inbox_settle_seconds" in capsys.readouterr().err
+    assert upload.exists() and not (tmp_path / "x.db").exists()

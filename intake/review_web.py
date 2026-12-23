@@ -459,11 +459,12 @@ class MailApp:
                 else:
                     code = self.actions.set_read(msgid, action == "read")
             except MailActionError as exc:
+                heading = "Not fully done." if exc.partial else "Nothing was changed."
                 return self._respond(
                     409,
                     self._page(
                         "Not done",
-                        f'<div class="card"><b>Nothing was changed.</b><div>{esc(exc)}</div>'
+                        f'<div class="card"><b>{heading}</b><div>{esc(exc)}</div>'
                         f'<p><a href="/mail/m/{esc(msgid)}">&larr; Back to the message</a></p></div>',
                         conn,
                     ),
