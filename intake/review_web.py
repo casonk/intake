@@ -89,7 +89,7 @@ def gmail_url(thread_id: str) -> str | None:
 
 _STYLE = """
 body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 var(--font,system-ui,sans-serif)}
-main{max-width:980px;margin:0 auto;padding:16px}
+main{max-width:70rem;margin:0 auto;padding:16px}
 a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
 nav.queues{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px}
 nav.queues a{padding:5px 10px;border:1px solid var(--border);border-radius:999px;background:var(--surface);color:var(--text)}
