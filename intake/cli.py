@@ -6,6 +6,7 @@ import argparse
 import dataclasses
 import importlib
 import json
+import os
 import shlex
 import shutil
 import sys
@@ -296,6 +297,22 @@ def _build_report_manifest_text(*, python_executable: str, on_calendar: str) -> 
     )
     return _render_clockwork_template(
         "intake-report.toml.template",
+        {
+            "__EXEC_START__": _toml_string(exec_start),
+            "__ON_CALENDAR__": _toml_string(on_calendar),
+        },
+    )
+
+
+def _build_library_manifest_text(*, python_executable: str, on_calendar: str) -> str:
+    """Render the tracked clockwork manifest for intake-library.{service,timer}."""
+    exec_start = _build_wait_exec_start(
+        python_executable=python_executable,
+        ready_message="intake library timer: waiting for intake module path to become available",
+        command="library index",
+    )
+    return _render_clockwork_template(
+        "intake-library.toml.template",
         {
             "__EXEC_START__": _toml_string(exec_start),
             "__ON_CALENDAR__": _toml_string(on_calendar),
@@ -3360,6 +3377,105 @@ def _cmd_ocr(args: argparse.Namespace, settings: dict) -> None:
         conn.close()
 
 
+def _cmd_library(args: argparse.Namespace, settings: dict) -> None:
+    """Sort and index photos and documents intake did not file (read-only on the files)."""
+    from intake import (  # noqa: PLC0415
+        browse,
+        file_links,
+        fileops,
+        library,
+        library_job,
+        semantic,
+        thumbs,  # noqa: PLC0415
+    )
+
+    try:
+        cfg = library.config_from(settings, Path(settings.get("db_path") or _DEFAULT_DB))
+        if cfg.extractor:
+            os.environ.setdefault("INTAKE_EXTRACTOR", cfg.extractor)
+        if args.library_command == "browse":
+            print(json.dumps(browse.listing(cfg, args.path, offset=args.offset)))
+            return
+        changes = {
+            "mkdir": lambda: fileops.mkdir(cfg, args.path, args.name),
+            "rename": lambda: fileops.rename(cfg, args.path, args.name),
+            "move": lambda: fileops.move(cfg, args.path, args.folder),
+            "put": lambda: fileops.put(cfg, args.source, args.path, args.name),
+            "trash": lambda: fileops.trash(cfg, args.path),
+            "restore": lambda: fileops.restore(cfg, args.id),
+        }
+        if args.library_command in changes:
+            changes[args.library_command]()
+            print(json.dumps({"ok": True}))
+            return
+        if args.library_command == "trashed":
+            print(json.dumps({"items": fileops.trashed(cfg)}))
+            return
+        if args.library_command == "thumb":
+            print(json.dumps({"thumb": str(thumbs.thumbnail(cfg, args.path))}))
+            return
+        if args.library_command == "schedule":
+            _install_library_timer_units(on_calendar=args.on_calendar)
+            print(f"Nightly indexing scheduled: {args.on_calendar}")
+            return
+        if args.library_command == "status":
+            print(json.dumps(library_job.status(cfg)))
+            return
+        if args.library_command == "index":
+            started = library_job.run(
+                cfg,
+                semantic.config_from(settings, _mail_index_path(settings)),
+                receipt_root=file_links.configured_receipt_root(settings),
+            )
+            print("Indexed." if started else "Already running.")
+            return
+        if args.library_command == "mark":
+            browse.set_mark(cfg, args.path, args.mark)
+            cfg = library.config_from(settings, Path(settings.get("db_path") or _DEFAULT_DB))
+            conn = library.connect(cfg.db_path)
+            try:
+                forgotten = browse.forget_unselected(conn, cfg.marks)
+            finally:
+                conn.close()
+            print(json.dumps({"ok": True, "forgotten": forgotten}))
+            return
+        if args.library_command == "scan" and not (cfg.roots or cfg.marks):
+            raise SystemExit("Choose folders on the Files page or set [library] roots")
+        conn = library.connect(cfg.db_path)
+        try:
+            if args.library_command == "scan":
+                done = library.scan(
+                    conn,
+                    cfg,
+                    receipt_root=file_links.configured_receipt_root(settings),
+                    limit=args.limit,
+                    retry_errors=args.retry_errors,
+                    progress=lambda n: print(f"\r  {n} file(s) read", end="", flush=True),
+                )
+                print(
+                    f"\nLibrary: {done.read} read, {done.unchanged} unchanged, "
+                    f"{done.removed} removed, {done.errors} unreadable, "
+                    f"{done.caption_errors} not described"
+                )
+                for root in done.missing_roots:
+                    print(f"(skipped missing or empty folder: {root})")
+            elif args.library_command == "embed":
+                embedded, removed = library.embed_library(
+                    conn,
+                    semantic.config_from(settings, _mail_index_path(settings)),
+                    limit=args.limit,
+                    progress=lambda n: print(f"\r  {n} file(s)", end="", flush=True),
+                )
+                print(f"\nLibrary index: {embedded} embedded, {removed} vector(s) removed")
+            else:
+                for row in library.summary(conn):
+                    print(f"{row['n']:>6}  {row['kind']:<10} {row['topic']}")
+        finally:
+            conn.close()
+    except (semantic.SemanticError, browse.BrowseError) as exc:
+        raise SystemExit(str(exc)) from exc
+
+
 def _cmd_career(args: argparse.Namespace, settings: dict) -> None:
     from intake.job_search_mail import fetch_actions
 
@@ -3394,10 +3510,22 @@ def _open_mailbox_bodies(settings: dict, hint: str):
 
 def _cmd_search(args: argparse.Namespace, settings: dict) -> None:
     """One semantic query over indexed mail and OCR'd scans (local model, read-only)."""
-    from intake import file_links, mailindex, semantic, semantic_all  # noqa: PLC0415
+    from intake import (  # noqa: PLC0415
+        file_links,
+        library,  # noqa: PLC0415
+        mailindex,
+        semantic,
+        semantic_all,
+    )
     from intake.db import init_db  # noqa: PLC0415
 
-    sources = tuple(args.source or semantic_all.SOURCES)
+    lib_cfg = library.config_from(settings, Path(settings.get("db_path") or _DEFAULT_DB))
+    # Files join the default search only once a library has been scanned.
+    sources = tuple(
+        args.source
+        or (s for s in semantic_all.SOURCES if s != library.SOURCE or lib_cfg.db_path.exists())
+    )
+    lib_conn = library.connect(lib_cfg.db_path) if lib_cfg.db_path.exists() else None
     mail_conn = mailindex.connect(_mail_index_path(settings))
     ocr_conn = init_db(Path(settings.get("db_path") or _DEFAULT_DB))
     try:
@@ -3412,10 +3540,14 @@ def _cmd_search(args: argparse.Namespace, settings: dict) -> None:
             live_only=args.live_only,
             receipt_base_url=file_links.configured_filebrowser_base_url(settings),
             receipt_root_path=file_links.configured_filebrowser_receipt_root(settings),
+            library_conn=lib_conn,
+            library_cfg=lib_cfg,
         )
     except semantic.SemanticError as exc:
         raise SystemExit(str(exc)) from exc
     finally:
+        if lib_conn is not None:
+            lib_conn.close()
         mail_conn.close()
         ocr_conn.close()
     if args.json:
@@ -3449,7 +3581,23 @@ def _cmd_show(args: argparse.Namespace, settings: dict) -> None:
     from intake.db import init_db  # noqa: PLC0415
 
     try:
-        if args.source == "mail":
+        if args.source == "files":
+            from intake import library  # noqa: PLC0415
+
+            if not args.id.isdigit():
+                raise semantic.SemanticError("A file id is a number")
+            lib_cfg = library.config_from(settings, Path(settings.get("db_path") or _DEFAULT_DB))
+            conn = library.connect(lib_cfg.db_path)
+            try:
+                record = library.show_file(
+                    conn,
+                    lib_cfg,
+                    int(args.id),
+                    base_url=file_links.configured_filebrowser_base_url(settings),
+                )
+            finally:
+                conn.close()
+        elif args.source == "mail":
             if not args.id.isdigit():
                 raise semantic.SemanticError("A mail id is the numeric Gmail message id")
             conn = mailindex.connect(_mail_index_path(settings))
@@ -4184,6 +4332,17 @@ def _install_report_timer_units(*, on_calendar: str) -> None:
     """Install report service/timer units through the shared clockwork renderer."""
     _install_clockwork_manifest(
         _build_report_manifest_text(
+            python_executable=sys.executable,
+            on_calendar=on_calendar,
+        ),
+        target="systemd-user",
+    )
+
+
+def _install_library_timer_units(*, on_calendar: str) -> None:
+    """Install the library indexing units through the shared clockwork renderer."""
+    _install_clockwork_manifest(
+        _build_library_manifest_text(
             python_executable=sys.executable,
             on_calendar=on_calendar,
         ),
@@ -5484,13 +5643,49 @@ def main() -> None:
         "--excerpt", action="store_true", help="Show the start of the OCR text under each hit"
     )
 
-    # one semantic query over mail and OCR together
+    # photos and documents intake did not file
+    p_lib = sub.add_parser("library", help="Sort and index photos and documents on this server")
+    p_lib_sub = p_lib.add_subparsers(dest="library_command", required=True)
+    p_lib_scan = p_lib_sub.add_parser("scan", help="Read new/changed files under [library] roots")
+    p_lib_scan.add_argument("--limit", type=int, default=None, help="Max files this run")
+    p_lib_scan.add_argument("--retry-errors", action="store_true", help="Reread failed files")
+    p_lib_embed = p_lib_sub.add_parser("embed", help="Embed scanned files for 'intake search'")
+    p_lib_embed.add_argument("--limit", type=int, default=None, help="Max files this run")
+    p_lib_sub.add_parser("summary", help="Counts by folder and kind")
+    p_lib_browse = p_lib_sub.add_parser("browse", help="List one folder as JSON")
+    p_lib_browse.add_argument("--offset", type=int, default=0)
+    p_lib_browse.add_argument("path", nargs="?", default="")
+    p_lib_mark = p_lib_sub.add_parser("mark", help="Include, exclude or clear a folder")
+    p_lib_mark.add_argument("mark", choices=("include", "exclude", "clear"))
+    p_lib_mark.add_argument("path")
+    p_lib_sub.add_parser("index", help="Scan and embed everything selected")
+    p_lib_sub.add_parser("status", help="How the indexing run is going, as JSON")
+    for name, extra, text in (
+        ("mkdir", ("path", "name"), "Create a folder"),
+        ("rename", ("path", "name"), "Rename a file or folder"),
+        ("move", ("path", "folder"), "Move a file or folder"),
+        ("put", ("source", "path", "name"), "Copy a file into a folder"),
+        ("trash", ("path",), "Move a file or folder to the trash"),
+        ("restore", ("id",), "Restore from the trash"),
+        ("trashed", (), "List the trash as JSON"),
+        ("thumb", ("path",), "Make a preview image"),
+    ):
+        p_change = p_lib_sub.add_parser(name, help=text)
+        for positional in extra:
+            p_change.add_argument(positional)
+    p_lib_schedule = p_lib_sub.add_parser("schedule", help="Install the nightly indexing timer")
+    p_lib_schedule.add_argument("--on-calendar", default="*-*-* 03:30:00")
+
+    # one semantic query over mail, OCR and files together
     p_search = sub.add_parser(
         "search", help="Semantic search over mail and OCR'd scans together (local model)"
     )
     p_search.add_argument("query")
     p_search.add_argument(
-        "--source", action="append", choices=("mail", "ocr"), help="Repeatable; default both"
+        "--source",
+        action="append",
+        choices=("mail", "ocr", "files"),
+        help="Repeatable; default all",
     )
     p_search.add_argument("--limit", type=int, default=10)
     p_search.add_argument(
@@ -5505,7 +5700,7 @@ def main() -> None:
     p_show = sub.add_parser(
         "show", help="Print the full record behind a search hit (read-only; mail is only peeked)"
     )
-    p_show.add_argument("source", choices=("mail", "receipts", "letters", "documents"))
+    p_show.add_argument("source", choices=("mail", "receipts", "letters", "documents", "files"))
     p_show.add_argument("id", help="The id a search result reports")
     p_show.add_argument(
         "--no-mailbox", action="store_true", help="Mail: use the saved excerpt, skip the mailbox"
@@ -5625,6 +5820,8 @@ def main() -> None:
         _cmd_career(args, settings)
     elif args.command == "ocr":
         _cmd_ocr(args, settings)
+    elif args.command == "library":
+        _cmd_library(args, settings)
     elif args.command == "search":
         _cmd_search(args, settings)
     elif args.command == "show":

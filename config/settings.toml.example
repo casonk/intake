@@ -360,6 +360,19 @@ reports_dir = "reports"
 # ollama_url = "http://localhost:11434"
 # path = "data/mailvec"
 
+# [library]
+# # Photos and documents intake did not file: intake library scan, then intake library embed.
+# # Only these folders are walked, and their files are only read. Key/password folders are always skipped.
+# roots = ["/path/to/photos"]         # optional: folders can also be chosen on the web Files page
+# browse = ["/home/you", "/mnt"]      # what the Files page may show (this is the default)
+# extractor = "sandbox"               # parse PDFs and pictures in the extractor sandbox
+# writable = ["~/Pictures"]           # where the page may upload, rename, move and trash
+#                                     # (default: ~/Pictures, ~/Documents, ~/Downloads; [] = read-only)
+# exclude = ["private"]                 # more folder names to skip
+# caption_model = "gemma3:27b-it-qat"   # local vision model that describes pictures; unset = OCR only
+# [library.links]                       # local folder = File Browser folder, for "Open" links
+# "/path/to/documents" = "documents"
+
 # [mail_archive]
 # # Old mail bodies kept locally are compressed harder with age (lossless, restored when read).
 # # The daemon applies this once a day; intake mail archive shows the plan, --apply runs it.

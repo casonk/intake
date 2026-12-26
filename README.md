@@ -649,3 +649,27 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Open an issue before starting significan
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## Photos and documents intake did not file
+
+`intake library` makes other files on the server searchable alongside mail and scans. It walks only
+folders you choose on the web Files page or name in `[library] roots` (see
+`config/settings.toml.example`) and never moves or changes a file. `intake library browse`, `mark`,
+`index` and `status` are what that page runs.
+
+The page can also upload, create folders, rename, move and trash, only inside `writable` folders and
+never under the intake folder. Trashed items wait in `.intake-trash` and can be restored; nothing is
+permanently deleted. `intake library schedule` writes a nightly indexing timer; then run `systemctl --user daemon-reload` and `systemctl --user enable --now intake-library.timer`.
+
+```bash
+intake library scan --limit 50   # read new/changed files; start small
+intake library embed             # embed them for search (local model)
+intake library summary           # counts by folder and kind
+intake search --source files "lease agreement"
+```
+
+Each file is sorted into a kind (photo, screenshot, document, video), a topic (its folder) and a
+date. Pictures and PDF scans are OCR'd, as is one frame of each video. When `caption_model` names a
+local vision model, every picture and video frame also gets a description. Pictures embedded inside
+PDF or office documents are not described. Set `INTAKE_EXTRACTOR=sandbox` to parse PDFs and pictures in the
+extractor sandbox.
