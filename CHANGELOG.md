@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Web pages use the portfolio's one content width (70rem), so pages line up with each other on desktop.
+
 ### Changed
 - Add `intake email sweep [--older-than-days 90] [--limit 200] [--apply]`: a one-off pass over old Inbox mail that files only promotions, automated notices and portfolio mail (header rules and your sender rules, no model), keeps everything else, and prints a plan unless `--apply` is given. Moves keep mail unread and are reversible.
 - Review page: add a per-sender rule from a message (file under Promotions or Notices, or always keep in the Inbox) and remove it on the new **Rules** page. Inbox triage applies them to mail it has not judged yet; a filing rule never moves mail whose subject is about money, security or a deadline.
