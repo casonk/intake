@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Web pages use the portfolio's one content width (70rem), so pages line up with each other on desktop.
+
 ### Changed
 - Add `intake library scan|embed|summary`: sort and index photos and documents intake did not file (read-only, `[library] roots`), optionally describing pictures with a local vision model; `intake search` and `intake show` gain a `files` source. `intake library browse|mark|index|status` back a web Files page for choosing folders. The page can upload, rename, move and trash (restorable) inside `writable` folders; every picture and video frame is OCR'd and described; `intake library schedule` indexes nightly.
 - Add `intake email sweep [--older-than-days 90] [--limit 200] [--apply]`: a one-off pass over old Inbox mail that files only promotions, automated notices and portfolio mail (header rules and your sender rules, no model), keeps everything else, and prints a plan unless `--apply` is given. Moves keep mail unread and are reversible.

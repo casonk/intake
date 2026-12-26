@@ -268,7 +268,7 @@ class UploadApp:
 
 _STYLE = """
 body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 var(--font,system-ui,sans-serif)}
-main{max-width:640px;margin:0 auto;padding:16px}
+main{max-width:70rem;margin:0 auto;padding:16px}
 a{color:var(--accent);text-decoration:none}h1{font-size:20px;margin:0 0 12px}
 .pick{display:block;padding:18px;text-align:center;border-radius:10px;background:var(--accent);color:var(--accent-ink);font-weight:600;cursor:pointer}
 .pick input{position:absolute;opacity:0;width:1px;height:1px}
