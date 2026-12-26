@@ -1,6 +1,7 @@
 ## Unreleased
 
 ### Changed
+- Add `intake library scan|embed|summary`: sort and index photos and documents intake did not file (read-only, `[library] roots`), optionally describing pictures with a local vision model; `intake search` and `intake show` gain a `files` source. `intake library browse|mark|index|status` back a web Files page for choosing folders. The page can upload, rename, move and trash (restorable) inside `writable` folders; every picture and video frame is OCR'd and described; `intake library schedule` indexes nightly.
 - Add `intake email sweep [--older-than-days 90] [--limit 200] [--apply]`: a one-off pass over old Inbox mail that files only promotions, automated notices and portfolio mail (header rules and your sender rules, no model), keeps everything else, and prints a plan unless `--apply` is given. Moves keep mail unread and are reversible.
 - Review page: add a per-sender rule from a message (file under Promotions or Notices, or always keep in the Inbox) and remove it on the new **Rules** page. Inbox triage applies them to mail it has not judged yet; a filing rule never moves mail whose subject is about money, security or a deadline.
 - Review page: a **Filed today** list of what left the Inbox (or arrived already filed) in the last 24 hours, so triage can be checked at a glance. The mail index gains a `filed_at` column, added to existing databases on open; only moves seen from now on are listed.
