@@ -28,7 +28,10 @@ def _found(text: str) -> tuple:
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        ("KROGER\n12 Oak Road\nExampleville, MI 48000", ("12 Oak Road", "Exampleville", "MI", "48000")),
+        (
+            "KROGER\n12 Oak Road\nExampleville, MI 48000",
+            ("12 Oak Road", "Exampleville", "MI", "48000"),
+        ),
         ("12 Oak Rd Exampleville NE 68000-1234", ("12 Oak Rd", "Exampleville", "NE", "68000-1234")),
         ("12 OAK RD\nEXAMPLEVILLE, MI", ("12 OAK RD", "Exampleville", "MI", None)),
         ("INVOICE - Exampleville’MI48000", (None, "Exampleville", "MI", "48000")),
@@ -134,7 +137,9 @@ def test_locations_command(tmp_path, capsys):
     conn = init_db(db)
     for name in ("a.jpg", "cleared.jpg"):
         upsert_receipt(conn, _row(name))
-    conn.execute("UPDATE receipts SET street=NULL, city=NULL, region=NULL, postal_code=NULL, country=NULL")
+    conn.execute(
+        "UPDATE receipts SET street=NULL, city=NULL, region=NULL, postal_code=NULL, country=NULL"
+    )
     conn.commit()
     update_receipt_fields(conn, "cleared.jpg", {"city": "X"}, source="correct")
     update_receipt_fields(conn, "cleared.jpg", {"city": None}, source="correct")

@@ -16,10 +16,62 @@ from difflib import SequenceMatcher
 FIELDS = ("street", "city", "region", "postal_code", "country", "store_number")
 
 _US = frozenset(
-    "AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH "
-    "NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY PR".split()
+    [
+        "AL",
+        "AK",
+        "AZ",
+        "AR",
+        "CA",
+        "CO",
+        "CT",
+        "DE",
+        "DC",
+        "FL",
+        "GA",
+        "HI",
+        "ID",
+        "IL",
+        "IN",
+        "IA",
+        "KS",
+        "KY",
+        "LA",
+        "ME",
+        "MD",
+        "MA",
+        "MI",
+        "MN",
+        "MS",
+        "MO",
+        "MT",
+        "NE",
+        "NV",
+        "NH",
+        "NJ",
+        "NM",
+        "NY",
+        "NC",
+        "ND",
+        "OH",
+        "OK",
+        "OR",
+        "PA",
+        "RI",
+        "SC",
+        "SD",
+        "TN",
+        "TX",
+        "UT",
+        "VT",
+        "VA",
+        "WA",
+        "WV",
+        "WI",
+        "WY",
+        "PR",
+    ]
 )
-_CANADA = frozenset("AB BC MB NB NL NS NT NU ON PE QC SK YT".split())
+_CANADA = frozenset(["AB", "BC", "MB", "NB", "NL", "NS", "NT", "NU", "ON", "PE", "QC", "SK", "YT"])
 
 _SUFFIX = (
     r"(?:st|street|rd|road|ave?|avenue|blvd|dr|drive|hwy|highway|pkwy|parkway|lane|ln|way|ct|court"
@@ -57,7 +109,9 @@ _NOT_STORE_LINE = re.compile(
     re.IGNORECASE,
 )
 _OTHER_PARTY_REACH = 5  # lines an address block can run after its heading
-_CITY_NOISE = re.compile(r"^(?:(?:invoice|receipt|address|store|usa?|\w+\s+(?:ct|rd|ave|blvd))\b[\s.-]*)+", re.IGNORECASE)
+_CITY_NOISE = re.compile(
+    r"^(?:(?:invoice|receipt|address|store|usa?|\w+\s+(?:ct|rd|ave|blvd))\b[\s.-]*)+", re.IGNORECASE
+)
 _STORE = re.compile(r"\bstore\b\s*(?:#|no\.?|number|num)?\s*[:#.]?\s*(\d{2,6})(?![\d/.-])", re.I)
 _HEADER_NUMBER = re.compile(r"^(?P<name>[^#\d]*[A-Za-z]{3}[^#]*)#\s?(\d{3,6})\s*$")
 _HEADER_LINES = 8
