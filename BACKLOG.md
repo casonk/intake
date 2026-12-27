@@ -24,6 +24,7 @@ Mark items `[x]` when complete and move them to Done.
 
 ## Done
 
+- [x] [codecov:2026-12-26] **Raise patch coverage on PR #97: 79.8439% patched, 155 changed lines have no test coverage.** Files: intake/cli.py (67 missing), intake/library.py (41 missing), intake/fileops.py (22 missing), intake/browse.py (12 missing), intake/library_job.py (10 missing), intake/thumbs.py (3 missing). Done: tests added; every line the PR left uncovered now runs in the suite. (codecov-pr:97, https://github.com/casonk/intake/pull/97#issuecomment-8096117356)
 - [x] [manual:2026-11-24] Review UI follow-ups: bulk select/act, a "filed today" feed, per-sender rules the page can add, a one-sweep tool for old automated mail. (done: bulk actions, Filed today, sender rules, `intake email sweep`.)
 - [x] [codecov:2026-12-23] **Raise patch coverage on PR #85: 71.7949% patched, 33 changed lines have no test coverage.** Files: intake/cli.py (28 missing, 39.13%), intake/inbox_watch.py (5 missing, 92.75%). Done: tests added; every line the PR left uncovered now runs in the suite. (codecov-pr:85, https://github.com/casonk/intake/pull/85#issuecomment-7972929907)
 - [x] [codecov:2026-12-20] **Raise patch coverage on PR #75: 41.1111% patched, 53 changed lines have no test coverage.** Files: intake/cli.py (51 missing, 1.92%), intake/semantic_show.py (2 missing, 94.59%). Done: tests added; every line the PR left uncovered now runs in the suite. (codecov-pr:75, https://github.com/casonk/intake/pull/75#issuecomment-7882891916)
