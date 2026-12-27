@@ -8,6 +8,7 @@ from datetime import date, datetime, time
 from functools import cache
 from pathlib import Path
 
+from intake.amounts import cash_amounts, reconcile_total, tax_amount
 from intake.certification import (
     ReceiptCertification,
     extract_certifications,
@@ -44,6 +45,9 @@ class Receipt:
     items: list[ReceiptItem] = field(default_factory=list)
     certifications: list[ReceiptCertification] = field(default_factory=list)
     staff: list[ReceiptStaff] = field(default_factory=list)
+    tax: float | None = None
+    cash_tendered: float | None = None
+    change_due: float | None = None
 
     def suggested_filename(self, *, source_path: Path | None = None, suffix: str = ".pdf") -> str:
         """Return a canonical ``YYYYMMDD_HHMM.EXT`` filename for this receipt."""
@@ -71,7 +75,8 @@ def parse_receipt(
     locale_hint = locale_hint or detect_receipt_locale(raw_text)
     scan_date = _parse_scan_date(filename, pdf_path)
     merchant = _parse_merchant(raw_text)
-    total = _parse_total(raw_text)
+    cash_tendered, change_due = cash_amounts(raw_text)
+    total = reconcile_total(_parse_total(raw_text), cash_tendered, change_due)
     receipt_date, receipt_time = _parse_receipt_datetime(raw_text)
     purchaser = _parse_purchaser(raw_text)
     card_last4 = _parse_card_last4(raw_text)
@@ -94,6 +99,9 @@ def parse_receipt(
         items=items,
         certifications=certifications,
         staff=staff,
+        tax=tax_amount(raw_text, total),
+        cash_tendered=cash_tendered,
+        change_due=change_due,
     )
 
 

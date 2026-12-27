@@ -13,6 +13,7 @@ import re
 from datetime import date, time
 from pathlib import Path
 
+from intake.amounts import reconcile_total
 from intake.certification import merge_certifications, receipt_certifications_from_dicts
 from intake.parse import Receipt, receipt_items_from_dicts
 from intake.purchaser import (
@@ -48,6 +49,10 @@ def extract_with_openai(
                 "with these keys (use null for any field you cannot determine with confidence):\n"
                 '  "merchant"      — store or business name (string)\n'
                 '  "total"         — final amount charged, as a number (float)\n'
+                '  "tax"           — sales tax or VAT charged, as a number\n'
+                '  "cash_tendered" — cash handed over, as a number (cash payments only)\n'
+                '  "change_due"    — change given back, as a number; "total" is the price, '
+                "never the cash handed over or the change\n"
                 '  "receipt_date"  — date printed on the receipt in YYYY-MM-DD format (string)\n'
                 '  "receipt_time"  — time printed on the receipt in HH:MM 24-hr format (string)\n'
                 '  "purchaser"     — cardholder or customer name if visible (string)\n'
@@ -200,7 +205,14 @@ def merge_ai_result(receipt: Receipt, ai: dict) -> Receipt:
         except (TypeError, ValueError):
             pass
 
-    return replace(receipt, **kwargs) if kwargs else receipt
+    for name in ("tax", "cash_tendered", "change_due"):
+        value = ai.get(name)
+        if isinstance(value, int | float) and not isinstance(value, bool) and value >= 0:
+            kwargs[name] = float(value)
+
+    updated = replace(receipt, **kwargs) if kwargs else receipt
+    settled = reconcile_total(updated.total, updated.cash_tendered, updated.change_due)
+    return updated if settled == updated.total else replace(updated, total=settled)
 
 
 def purchaser_was_blacklisted(ai_dict: dict) -> bool:

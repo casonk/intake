@@ -637,6 +637,19 @@
     </tbody>
   </table>
 
+  {% if data.tax_by_merchant %}
+  <h3 id="tax-by-merchant">Tax by Merchant</h3>
+  <p>Receipts that show a tax amount. The rate is tax as a share of the price before tax.</p>
+  <table class="detail-table">
+    <thead><tr><th>Merchant</th><th>Receipts</th><th>Before Tax</th><th>Tax</th><th>Rate</th></tr></thead>
+    <tbody>
+    {% for row in data.tax_by_merchant %}
+    <tr><td>{{ row.merchant }}</td><td>{{ row.count }}</td><td>{{ row.pretax_display }}</td><td>{{ row.tax_display }}</td><td>{{ row.rate_display }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+
   <h3 id="spending-by-month">Spending by Month</h3>
   <table class="detail-table">
     <thead><tr><th>Month</th><th>Count</th><th>Total Spend</th></tr></thead>

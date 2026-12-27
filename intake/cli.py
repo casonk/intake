@@ -448,6 +448,9 @@ def _sync_receipt_sidecar(receipt_root: Path, row: dict) -> Path | None:
             "currency": row.get("currency") or "USD",
             "language": row.get("language") or "und",
             "translated_text": row.get("translated_text"),
+            "tax": row.get("tax"),
+            "cash_tendered": row.get("cash_tendered"),
+            "change_due": row.get("change_due"),
             "items": row.get("items"),
             "certifications": row.get("certifications"),
             "staff": row.get("staff"),
@@ -745,6 +748,9 @@ def _receipt_row_from_receipt(
         "items": receipt_items_to_dicts(receipt.items),
         "certifications": receipt_certifications_to_dicts(receipt.certifications),
         "staff": receipt_staff_to_dicts(receipt.staff),
+        "tax": receipt.tax,
+        "cash_tendered": receipt.cash_tendered,
+        "change_due": receipt.change_due,
         "tier": tier,
     }
 
@@ -2058,6 +2064,9 @@ def _cmd_backfill(args: argparse.Namespace, settings: dict) -> None:
             "items": sc.get("items"),
             "certifications": sc.get("certifications"),
             "staff": sc.get("staff"),
+            "tax": sc.get("tax"),
+            "cash_tendered": sc.get("cash_tendered"),
+            "change_due": sc.get("change_due"),
             "tier": sc.get("tier", "ok"),
         }
         row = _backfill_row_purchaser_from_card(conn, row)
@@ -2824,6 +2833,60 @@ def _cmd_suppress(args: argparse.Namespace, settings: dict) -> None:
     conn.close()
 
 
+def _cmd_amounts(args: argparse.Namespace, settings: dict) -> None:
+    """Read tax, cash and change from stored receipt text and fix totals that took a cash figure."""
+    from intake.amounts import cash_amounts, cash_mismatch, reconcile_total, tax_amount
+    from intake.db import get_receipt, init_db, query_receipt_updates, update_receipt_fields
+
+    db_path = Path(args.db or settings.get("db_path") or _DEFAULT_DB)
+    receipt_root = _require_receipt_dir(settings, args.receipt_dir) if args.apply else None
+    conn = init_db(db_path)
+    filled = fixed = 0
+    mismatched: list[str] = []
+    names = [r[0] for r in conn.execute("SELECT filename FROM receipts ORDER BY filename")]
+    for name in names:
+        row = get_receipt(conn, name)
+        tendered, change = cash_amounts(row["raw_text"])
+        found = {
+            "tax": tax_amount(row["raw_text"], row["total"]),
+            "cash_tendered": tendered,
+            "change_due": change,
+        }
+        updates = {k: v for k, v in found.items() if v is not None and row[k] is None}
+        total = row["total"]
+        tendered = updates.get("cash_tendered", row["cash_tendered"])
+        change = updates.get("change_due", row["change_due"])
+        settled = reconcile_total(total, tendered, change)
+        # A total someone typed in stands, whatever the text says.
+        if settled != total and not any(
+            "total" in event["changes"] and event["source"] != "amounts"
+            for event in query_receipt_updates(conn, filename=name, limit=100)
+        ):
+            updates["total"] = total = settled
+            fixed += 1
+            print(f"  {name}  {row['merchant']}: total {row['total']} -> {settled}")
+        if cash_mismatch(total, tendered, change):
+            mismatched.append(
+                f"  {name}  {row['merchant']}: total {total}, cash {tendered} - change {change}"
+            )
+        if not updates:
+            continue
+        filled += 1
+        if args.apply:
+            updated, _ = update_receipt_fields(
+                conn, name, updates, source="amounts", note="read from receipt text"
+            )
+            _sync_receipt_sidecar(receipt_root, updated)
+    conn.close()
+    verb = "updated" if args.apply else "would update"
+    print(f"{filled} receipt(s) {verb}, {fixed} total(s) corrected, of {len(names)}")
+    if mismatched:
+        print("Cash and total disagree (check with 'intake correct'):")
+        print("\n".join(mismatched))
+    if not args.apply:
+        print("Plan only; run with --apply to save.")
+
+
 def _cmd_correct(args: argparse.Namespace, settings: dict) -> None:
     """Apply a manual correction, update the sidecar, and record an audit event."""
     from intake.certification import parse_manual_certification, receipt_certifications_to_dicts
@@ -2837,6 +2900,9 @@ def _cmd_correct(args: argparse.Namespace, settings: dict) -> None:
         updates["merchant"] = args.merchant.strip().lower()
     if args.total is not None:
         updates["total"] = float(args.total)
+    for name in ("tax", "cash_tendered", "change_due"):
+        if getattr(args, name, None) is not None:
+            updates[name] = float(getattr(args, name))
     if args.category is not None:
         updates["category"] = args.category.strip().strip("/")
     if args.purchaser is not None:
@@ -5330,6 +5396,9 @@ def main() -> None:
     p_cor.add_argument("--db", metavar="PATH", help="SQLite database path")
     p_cor.add_argument("--merchant", metavar="NAME", help="Corrected merchant name")
     p_cor.add_argument("--total", metavar="AMOUNT", type=float, help="Corrected total amount")
+    p_cor.add_argument("--tax", metavar="AMOUNT", type=float, help="Corrected sales tax")
+    p_cor.add_argument("--cash-tendered", metavar="AMOUNT", type=float, help="Cash handed over")
+    p_cor.add_argument("--change-due", metavar="AMOUNT", type=float, help="Change given back")
     p_cor.add_argument("--category", metavar="PATH", help="Corrected category/subcategory path")
     p_cor.add_argument("--purchaser", metavar="NAME", help="Corrected purchaser name")
     p_cor.add_argument(
@@ -5360,6 +5429,14 @@ def main() -> None:
         help="Clear the stored certifications",
     )
     p_cor.add_argument("--note", metavar="TEXT", help="Optional audit note for this correction")
+
+    p_amounts = sub.add_parser(
+        "amounts",
+        help="Read tax, cash and change from stored receipts and fix totals (plan unless --apply)",
+    )
+    p_amounts.add_argument("--apply", action="store_true", help="Save the changes")
+    p_amounts.add_argument("--receipt-dir", metavar="PATH", help="Root receipt directory")
+    p_amounts.add_argument("--db", metavar="PATH", help="SQLite database path")
 
     # history
     p_hist = sub.add_parser(
@@ -5818,6 +5895,8 @@ def main() -> None:
         _cmd_email(args, settings)
     elif args.command == "career":
         _cmd_career(args, settings)
+    elif args.command == "amounts":
+        _cmd_amounts(args, settings)
     elif args.command == "ocr":
         _cmd_ocr(args, settings)
     elif args.command == "library":
