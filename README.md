@@ -364,6 +364,18 @@ intake amounts          # plan: what would be read from already stored receipts
 intake amounts --apply  # save it
 ```
 
+Receipts also store where the purchase was made. New scans are read by the same model request as
+the other fields; for stored receipts:
+
+```bash
+intake locations          # plan
+intake locations --apply  # save it
+intake correct FILE --city Waterford --region MI  # fix one; an empty value clears a field
+```
+
+Only scans and photos are read, because nearly every address in mail text is a company's or your
+own. Set `[locations] exclude` to your street name so a billing address is not taken for a store.
+
 **Inspect correction history** for a receipt:
 
 ```bash

@@ -12,6 +12,8 @@ from statistics import median
 
 from intake.amounts import cash_amounts, cash_mismatch, tax_amount
 from intake.certification import receipt_certifications_from_dicts, receipt_certifications_to_dicts
+from intake.location import FIELDS as LOCATION_FIELDS
+from intake.location import extract_location, has_location_source
 from intake.parse import receipt_items_from_dicts, receipt_items_to_dicts
 from intake.purchaser import (
     extract_billed_to_name,
@@ -182,6 +184,12 @@ _MIGRATIONS = [
     "ALTER TABLE receipts ADD COLUMN tax REAL",
     "ALTER TABLE receipts ADD COLUMN cash_tendered REAL",
     "ALTER TABLE receipts ADD COLUMN change_due REAL",
+    "ALTER TABLE receipts ADD COLUMN street TEXT",
+    "ALTER TABLE receipts ADD COLUMN city TEXT",
+    "ALTER TABLE receipts ADD COLUMN region TEXT",
+    "ALTER TABLE receipts ADD COLUMN postal_code TEXT",
+    "ALTER TABLE receipts ADD COLUMN country TEXT",
+    "ALTER TABLE receipts ADD COLUMN store_number TEXT",
 ]
 
 
@@ -320,16 +328,23 @@ def upsert_receipt(conn: sqlite3.Connection, data: dict) -> None:
     ):
         if normalized_data.get(name) is None:
             normalized_data[name] = value
+    # One source for the whole address, so that two readings are never mixed.
+    if not any(normalized_data.get(name) for name in LOCATION_FIELDS):
+        readable = has_location_source(normalized_data.get("filename"))
+        found = extract_location(raw_text) if readable else {}
+        normalized_data.update({name: found.get(name) for name in LOCATION_FIELDS})
     conn.execute(
         """
         INSERT INTO receipts
             (filename, scan_date, merchant, total, category, receipt_dir, file_hash,
              raw_text, items_json, certifications_json, staff_json, processed_by, purchaser, card_last4,
-             currency, language, translated_text, processed_at, tax, cash_tendered, change_due)
+             currency, language, translated_text, processed_at, tax, cash_tendered, change_due,
+             street, city, region, postal_code, country, store_number)
         VALUES
             (:filename, :scan_date, :merchant, :total, :category, :receipt_dir, :file_hash,
              :raw_text, :items_json, :certifications_json, :staff_json, :processed_by, :purchaser, :card_last4,
-             :currency, :language, :translated_text, :processed_at, :tax, :cash_tendered, :change_due)
+             :currency, :language, :translated_text, :processed_at, :tax, :cash_tendered, :change_due,
+             :street, :city, :region, :postal_code, :country, :store_number)
         ON CONFLICT(filename) DO UPDATE SET
             scan_date    = excluded.scan_date,
             merchant     = excluded.merchant,
@@ -350,7 +365,13 @@ def upsert_receipt(conn: sqlite3.Connection, data: dict) -> None:
             processed_at = excluded.processed_at,
             tax          = COALESCE(excluded.tax, receipts.tax),
             cash_tendered = COALESCE(excluded.cash_tendered, receipts.cash_tendered),
-            change_due   = COALESCE(excluded.change_due, receipts.change_due)
+            change_due   = COALESCE(excluded.change_due, receipts.change_due),
+            street = COALESCE(excluded.street, receipts.street),
+            city = COALESCE(excluded.city, receipts.city),
+            region = COALESCE(excluded.region, receipts.region),
+            postal_code = COALESCE(excluded.postal_code, receipts.postal_code),
+            country = COALESCE(excluded.country, receipts.country),
+            store_number = COALESCE(excluded.store_number, receipts.store_number)
         """,
         {
             "processed_by": "tesseract",
@@ -363,6 +384,7 @@ def upsert_receipt(conn: sqlite3.Connection, data: dict) -> None:
             "items_json": items_json,
             "certifications_json": certifications_json,
             "staff_json": staff_json,
+            **dict.fromkeys(LOCATION_FIELDS),
             **normalized_data,
             "processed_at": processed_at,
         },
@@ -377,7 +399,8 @@ def get_receipt(conn: sqlite3.Connection, filename: str) -> dict | None:
         SELECT filename, scan_date, merchant, total, category, receipt_dir, file_hash,
                raw_text, items_json, certifications_json, staff_json, processed_by, purchaser, card_last4,
                currency, language, translated_text, processed_at, reviewed_at,
-               tax, cash_tendered, change_due
+               tax, cash_tendered, change_due,
+               street, city, region, postal_code, country, store_number
         FROM receipts
         WHERE filename = ?
         """,
@@ -403,7 +426,8 @@ def get_receipt_by_file_hash(
         SELECT filename, scan_date, merchant, total, category, receipt_dir, file_hash,
                raw_text, items_json, certifications_json, staff_json, processed_by, purchaser, card_last4,
                currency, language, translated_text, processed_at, reviewed_at,
-               tax, cash_tendered, change_due
+               tax, cash_tendered, change_due,
+               street, city, region, postal_code, country, store_number
         FROM receipts
         {where}
         ORDER BY processed_at ASC, filename ASC
@@ -510,6 +534,7 @@ def update_receipt_fields(
         "tax",
         "cash_tendered",
         "change_due",
+        *LOCATION_FIELDS,
     }
     unknown_fields = sorted(set(updates) - allowed_fields)
     if unknown_fields:

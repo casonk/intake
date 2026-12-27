@@ -803,30 +803,47 @@ def _build_monthly_chart(rows: list[dict]) -> dict:
     }
 
 
-def _tax_by_merchant(conn) -> list[dict]:
-    """Tax paid at each merchant and its share of the pre-tax price, per currency."""
-    sums: dict[tuple[str, str], list[float]] = {}
+def _place(row) -> str:
+    return ", ".join(filter(None, (row["city"], row["region"])))
+
+
+def _tax_rows(conn, label) -> list[dict]:
+    """Tax paid and its share of the pre-tax price, grouped by *label* and currency."""
+    sums: dict[tuple, list[float]] = {}
     for row in conn.execute(
-        "SELECT merchant, currency, total, tax FROM receipts"
+        "SELECT merchant, currency, total, tax, city, region FROM receipts"
         " WHERE tax IS NOT NULL AND total > 0 AND tax < total"
     ):
-        key = (row["merchant"] or "unknown", str(row["currency"] or "USD").upper())
-        entry = sums.setdefault(key, [0, 0.0, 0.0])
+        group = label(row)
+        if group is None:
+            continue
+        entry = sums.setdefault((group, str(row["currency"] or "USD").upper()), [0, 0.0, 0.0])
         entry[0] += 1
         entry[1] += row["tax"]
         entry[2] += row["total"] - row["tax"]
     return [
         {
-            "merchant": merchant,
+            "group": group,
             "count": count,
             "pretax_display": format_money(pretax, currency),
             "tax_display": format_money(tax, currency),
             "rate_display": f"{100 * tax / pretax:.2f}%",
         }
-        for (merchant, currency), (count, tax, pretax) in sorted(
+        for (group, currency), (count, tax, pretax) in sorted(
             sums.items(), key=lambda item: (-item[1][1], item[0])
         )
     ]
+
+
+def _tax_by_merchant(conn) -> list[dict]:
+    """Tax at each merchant, one row for each place it was visited."""
+    rows = _tax_rows(conn, lambda row: (row["merchant"] or "unknown", _place(row)))
+    return [{**row, "merchant": row["group"][0], "location": row["group"][1]} for row in rows]
+
+
+def _tax_by_location(conn) -> list[dict]:
+    """Tax in each city, over the receipts that show where they are from."""
+    return _tax_rows(conn, lambda row: _place(row) or None)
 
 
 def _aggregate_categories(rows: list[dict]) -> list[dict]:
@@ -1521,6 +1538,7 @@ def generate_reports(
         filebrowser_receipt_root=filebrowser_receipt_root,
     )
     data["tax_by_merchant"] = _tax_by_merchant(conn)
+    data["tax_by_location"] = _tax_by_location(conn)
 
     md_env = Environment(loader=BaseLoader(), autoescape=False)
     html_env = Environment(loader=BaseLoader(), autoescape=True)

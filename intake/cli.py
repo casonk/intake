@@ -451,6 +451,12 @@ def _sync_receipt_sidecar(receipt_root: Path, row: dict) -> Path | None:
             "tax": row.get("tax"),
             "cash_tendered": row.get("cash_tendered"),
             "change_due": row.get("change_due"),
+            "street": row.get("street"),
+            "city": row.get("city"),
+            "region": row.get("region"),
+            "postal_code": row.get("postal_code"),
+            "country": row.get("country"),
+            "store_number": row.get("store_number"),
             "items": row.get("items"),
             "certifications": row.get("certifications"),
             "staff": row.get("staff"),
@@ -751,6 +757,12 @@ def _receipt_row_from_receipt(
         "tax": receipt.tax,
         "cash_tendered": receipt.cash_tendered,
         "change_due": receipt.change_due,
+        "street": receipt.street,
+        "city": receipt.city,
+        "region": receipt.region,
+        "postal_code": receipt.postal_code,
+        "country": receipt.country,
+        "store_number": receipt.store_number,
         "tier": tier,
     }
 
@@ -2067,6 +2079,12 @@ def _cmd_backfill(args: argparse.Namespace, settings: dict) -> None:
             "tax": sc.get("tax"),
             "cash_tendered": sc.get("cash_tendered"),
             "change_due": sc.get("change_due"),
+            "street": sc.get("street"),
+            "city": sc.get("city"),
+            "region": sc.get("region"),
+            "postal_code": sc.get("postal_code"),
+            "country": sc.get("country"),
+            "store_number": sc.get("store_number"),
             "tier": sc.get("tier", "ok"),
         }
         row = _backfill_row_purchaser_from_card(conn, row)
@@ -2887,6 +2905,58 @@ def _cmd_amounts(args: argparse.Namespace, settings: dict) -> None:
         print("Plan only; run with --apply to save.")
 
 
+def _cmd_locations(args: argparse.Namespace, settings: dict) -> None:
+    """Read each scanned receipt's store address and number from its stored text."""
+    from intake.db import get_receipt, init_db, query_receipt_updates, update_receipt_fields
+    from intake.location import FIELDS, extract_location, has_location_source, settle_cities
+
+    db_path = Path(args.db or settings.get("db_path") or _DEFAULT_DB)
+    receipt_root = _require_receipt_dir(settings, args.receipt_dir) if args.apply else None
+    conn = init_db(db_path)
+    names = [r[0] for r in conn.execute("SELECT filename FROM receipts ORDER BY filename")]
+    rows = [get_receipt(conn, name) for name in names if has_location_source(name)]
+    found = [
+        # A location already stored counts towards the usual spelling of its city.
+        (
+            {k: row[k] for k in FIELDS}
+            if any(row[k] for k in FIELDS)
+            else extract_location(row["raw_text"])
+        )
+        for row in rows
+    ]
+    settle_cities(found)
+    changed = 0
+    for row, location in zip(rows, found, strict=True):
+        if any(row[k] for k in FIELDS):
+            continue
+        updates = {k: v for k, v in location.items() if v}
+        # What someone set or cleared by hand stands.
+        if not updates or any(
+            set(FIELDS) & set(event["changes"]) and event["source"] != "locations"
+            for event in query_receipt_updates(conn, filename=row["filename"], limit=100)
+        ):
+            continue
+        changed += 1
+        print(f"  {row['filename']}  {row['merchant']}: {_location_text(updates)}")
+        if args.apply:
+            updated, _ = update_receipt_fields(
+                conn, row["filename"], updates, source="locations", note="read from receipt text"
+            )
+            _sync_receipt_sidecar(receipt_root, updated)
+    conn.close()
+    verb = "updated" if args.apply else "would update"
+    print(f"{changed} receipt(s) {verb}, of {len(rows)} scanned")
+    if not args.apply:
+        print("Plan only; run with --apply to save.")
+
+
+def _location_text(location: dict) -> str:
+    place = " ".join(filter(None, (location.get("region"), location.get("postal_code"))))
+    text = ", ".join(filter(None, (location.get("street"), location.get("city"), place)))
+    number = location.get("store_number")
+    return f"{text} (store {number})".strip() if number else text
+
+
 def _cmd_correct(args: argparse.Namespace, settings: dict) -> None:
     """Apply a manual correction, update the sidecar, and record an audit event."""
     from intake.certification import parse_manual_certification, receipt_certifications_to_dicts
@@ -2903,6 +2973,10 @@ def _cmd_correct(args: argparse.Namespace, settings: dict) -> None:
     for name in ("tax", "cash_tendered", "change_due"):
         if getattr(args, name, None) is not None:
             updates[name] = float(getattr(args, name))
+    for name in ("street", "city", "region", "postal_code", "country", "store_number"):
+        value = getattr(args, name, None)
+        if value is not None:
+            updates[name] = value.strip() or None  # an empty value clears the field
     if args.category is not None:
         updates["category"] = args.category.strip().strip("/")
     if args.purchaser is not None:
@@ -5399,6 +5473,12 @@ def main() -> None:
     p_cor.add_argument("--tax", metavar="AMOUNT", type=float, help="Corrected sales tax")
     p_cor.add_argument("--cash-tendered", metavar="AMOUNT", type=float, help="Cash handed over")
     p_cor.add_argument("--change-due", metavar="AMOUNT", type=float, help="Change given back")
+    p_cor.add_argument("--street", metavar="TEXT", help="Store street")
+    p_cor.add_argument("--city", metavar="TEXT", help="Store city")
+    p_cor.add_argument("--region", metavar="TEXT", help="Store region")
+    p_cor.add_argument("--postal-code", metavar="TEXT", help="Store postal code")
+    p_cor.add_argument("--country", metavar="TEXT", help="Store country")
+    p_cor.add_argument("--store-number", metavar="TEXT", help="Store store number")
     p_cor.add_argument("--category", metavar="PATH", help="Corrected category/subcategory path")
     p_cor.add_argument("--purchaser", metavar="NAME", help="Corrected purchaser name")
     p_cor.add_argument(
@@ -5437,6 +5517,14 @@ def main() -> None:
     p_amounts.add_argument("--apply", action="store_true", help="Save the changes")
     p_amounts.add_argument("--receipt-dir", metavar="PATH", help="Root receipt directory")
     p_amounts.add_argument("--db", metavar="PATH", help="SQLite database path")
+
+    p_loc = sub.add_parser(
+        "locations",
+        help="Read store addresses from stored receipts (plan unless --apply)",
+    )
+    p_loc.add_argument("--apply", action="store_true", help="Save the changes")
+    p_loc.add_argument("--receipt-dir", metavar="PATH", help="Root receipt directory")
+    p_loc.add_argument("--db", metavar="PATH", help="SQLite database path")
 
     # history
     p_hist = sub.add_parser(
@@ -5829,6 +5917,9 @@ def main() -> None:
 
     args = parser.parse_args()
     settings = _load_settings()
+    from intake import location
+
+    location.configure(settings)
 
     from intake.logsetup import setup_file_logging  # noqa: PLC0415
 
@@ -5897,6 +5988,8 @@ def main() -> None:
         _cmd_career(args, settings)
     elif args.command == "amounts":
         _cmd_amounts(args, settings)
+    elif args.command == "locations":
+        _cmd_locations(args, settings)
     elif args.command == "ocr":
         _cmd_ocr(args, settings)
     elif args.command == "library":
