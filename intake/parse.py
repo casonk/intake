@@ -14,6 +14,7 @@ from intake.certification import (
     extract_certifications,
 )
 from intake.language import ReceiptLocaleHint, detect_receipt_locale
+from intake.location import extract_location, has_location_source
 from intake.purchaser import is_probable_staff_name, normalize_purchaser
 from intake.staff import ReceiptStaff, extract_staff
 
@@ -48,6 +49,12 @@ class Receipt:
     tax: float | None = None
     cash_tendered: float | None = None
     change_due: float | None = None
+    street: str | None = None
+    city: str | None = None
+    region: str | None = None  # state, province or prefecture
+    postal_code: str | None = None
+    country: str | None = None
+    store_number: str | None = None
 
     def suggested_filename(self, *, source_path: Path | None = None, suffix: str = ".pdf") -> str:
         """Return a canonical ``YYYYMMDD_HHMM.EXT`` filename for this receipt."""
@@ -102,6 +109,7 @@ def parse_receipt(
         tax=tax_amount(raw_text, total),
         cash_tendered=cash_tendered,
         change_due=change_due,
+        **(extract_location(raw_text) if has_location_source(filename) else {}),
     )
 
 

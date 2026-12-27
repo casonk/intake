@@ -15,6 +15,8 @@ from pathlib import Path
 
 from intake.amounts import reconcile_total
 from intake.certification import merge_certifications, receipt_certifications_from_dicts
+from intake.location import FIELDS as LOCATION_FIELDS
+from intake.location import clean_location, has_location_source
 from intake.parse import Receipt, receipt_items_from_dicts
 from intake.purchaser import (
     billed_to_purchaser_fallback,
@@ -53,6 +55,11 @@ def extract_with_openai(
                 '  "cash_tendered" — cash handed over, as a number (cash payments only)\n'
                 '  "change_due"    — change given back, as a number; "total" is the price, '
                 "never the cash handed over or the change\n"
+                '  "location"      — object for the store where the purchase was made, with keys '
+                '"street", "city", "region" (state, province or prefecture code or name), '
+                '"postal_code", "country" (ISO 3166 two-letter code), "store_number"; use null for '
+                "anything not printed, and never give the buyer's billing or shipping address or "
+                "a company's head office\n"
                 '  "receipt_date"  — date printed on the receipt in YYYY-MM-DD format (string)\n'
                 '  "receipt_time"  — time printed on the receipt in HH:MM 24-hr format (string)\n'
                 '  "purchaser"     — cardholder or customer name if visible (string)\n'
@@ -91,7 +98,7 @@ def extract_with_openai(
     response = client.chat.completions.create(
         model=model,
         messages=[{"role": "user", "content": content}],
-        max_tokens=768,
+        max_tokens=900,
     )
 
     raw = response.choices[0].message.content or "{}"
@@ -209,6 +216,14 @@ def merge_ai_result(receipt: Receipt, ai: dict) -> Receipt:
         value = ai.get(name)
         if isinstance(value, int | float) and not isinstance(value, bool) and value >= 0:
             kwargs[name] = float(value)
+
+    location = clean_location(ai.get("location"))
+    if location and has_location_source(receipt.filename):
+        # The model saw the image; take its address whole rather than mixing two readings.
+        if location.get("city") or location.get("street"):
+            kwargs.update({name: location.get(name) for name in LOCATION_FIELDS})
+        elif location.get("store_number"):
+            kwargs["store_number"] = location["store_number"]
 
     updated = replace(receipt, **kwargs) if kwargs else receipt
     settled = reconcile_total(updated.total, updated.cash_tendered, updated.change_due)

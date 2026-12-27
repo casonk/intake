@@ -373,6 +373,11 @@ reports_dir = "reports"
 # [library.links]                       # local folder = File Browser folder, for "Open" links
 # "/path/to/documents" = "documents"
 
+# [locations]
+# # Address text that is never a store, such as your own street name. Without it, the billing
+# # address printed on an order or invoice can be recorded as where you shopped.
+# exclude = ["Example Street"]
+
 # [mail_archive]
 # # Old mail bodies kept locally are compressed harder with age (lossless, restored when read).
 # # The daemon applies this once a day; intake mail archive shows the plan, --apply runs it.

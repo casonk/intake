@@ -1921,6 +1921,12 @@ def _upsert_html_receipt(
         "tax": receipt.tax,
         "cash_tendered": receipt.cash_tendered,
         "change_due": receipt.change_due,
+        "street": receipt.street,
+        "city": receipt.city,
+        "region": receipt.region,
+        "postal_code": receipt.postal_code,
+        "country": receipt.country,
+        "store_number": receipt.store_number,
     }
 
     upsert_receipt(
