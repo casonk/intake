@@ -10,6 +10,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from statistics import median
 
+from intake.amounts import cash_amounts, cash_mismatch, tax_amount
 from intake.certification import receipt_certifications_from_dicts, receipt_certifications_to_dicts
 from intake.parse import receipt_items_from_dicts, receipt_items_to_dicts
 from intake.purchaser import (
@@ -178,6 +179,9 @@ _MIGRATIONS = [
     "ALTER TABLE receipts ADD COLUMN staff_json TEXT",
     "ALTER TABLE receipts ADD COLUMN language TEXT NOT NULL DEFAULT 'und'",
     "ALTER TABLE receipts ADD COLUMN translated_text TEXT",
+    "ALTER TABLE receipts ADD COLUMN tax REAL",
+    "ALTER TABLE receipts ADD COLUMN cash_tendered REAL",
+    "ALTER TABLE receipts ADD COLUMN change_due REAL",
 ]
 
 
@@ -306,16 +310,26 @@ def upsert_receipt(conn: sqlite3.Connection, data: dict) -> None:
     staff_json = _serialize_staff(normalized_data.pop("staff", None))
     if staff_json is None and "staff_json" in normalized_data:
         staff_json = _serialize_staff(_decode_staff_json(normalized_data.pop("staff_json")))
+    # What the caller did not read (mail and backfill paths) is read from the text.
+    raw_text = normalized_data.get("raw_text")
+    tendered, change = cash_amounts(raw_text)
+    for name, value in (
+        ("tax", tax_amount(raw_text, normalized_data.get("total"))),
+        ("cash_tendered", tendered),
+        ("change_due", change),
+    ):
+        if normalized_data.get(name) is None:
+            normalized_data[name] = value
     conn.execute(
         """
         INSERT INTO receipts
             (filename, scan_date, merchant, total, category, receipt_dir, file_hash,
              raw_text, items_json, certifications_json, staff_json, processed_by, purchaser, card_last4,
-             currency, language, translated_text, processed_at)
+             currency, language, translated_text, processed_at, tax, cash_tendered, change_due)
         VALUES
             (:filename, :scan_date, :merchant, :total, :category, :receipt_dir, :file_hash,
              :raw_text, :items_json, :certifications_json, :staff_json, :processed_by, :purchaser, :card_last4,
-             :currency, :language, :translated_text, :processed_at)
+             :currency, :language, :translated_text, :processed_at, :tax, :cash_tendered, :change_due)
         ON CONFLICT(filename) DO UPDATE SET
             scan_date    = excluded.scan_date,
             merchant     = excluded.merchant,
@@ -333,7 +347,10 @@ def upsert_receipt(conn: sqlite3.Connection, data: dict) -> None:
             currency     = excluded.currency,
             language     = excluded.language,
             translated_text = excluded.translated_text,
-            processed_at = excluded.processed_at
+            processed_at = excluded.processed_at,
+            tax          = COALESCE(excluded.tax, receipts.tax),
+            cash_tendered = COALESCE(excluded.cash_tendered, receipts.cash_tendered),
+            change_due   = COALESCE(excluded.change_due, receipts.change_due)
         """,
         {
             "processed_by": "tesseract",
@@ -359,7 +376,8 @@ def get_receipt(conn: sqlite3.Connection, filename: str) -> dict | None:
         """
         SELECT filename, scan_date, merchant, total, category, receipt_dir, file_hash,
                raw_text, items_json, certifications_json, staff_json, processed_by, purchaser, card_last4,
-               currency, language, translated_text, processed_at, reviewed_at
+               currency, language, translated_text, processed_at, reviewed_at,
+               tax, cash_tendered, change_due
         FROM receipts
         WHERE filename = ?
         """,
@@ -384,7 +402,8 @@ def get_receipt_by_file_hash(
         f"""
         SELECT filename, scan_date, merchant, total, category, receipt_dir, file_hash,
                raw_text, items_json, certifications_json, staff_json, processed_by, purchaser, card_last4,
-               currency, language, translated_text, processed_at, reviewed_at
+               currency, language, translated_text, processed_at, reviewed_at,
+               tax, cash_tendered, change_due
         FROM receipts
         {where}
         ORDER BY processed_at ASC, filename ASC
@@ -488,6 +507,9 @@ def update_receipt_fields(
         "certifications",
         "staff",
         "reviewed_at",
+        "tax",
+        "cash_tendered",
+        "change_due",
     }
     unknown_fields = sorted(set(updates) - allowed_fields)
     if unknown_fields:
@@ -909,7 +931,9 @@ def query_flagged(conn: sqlite3.Connection, include_suppressed: bool = False) ->
             raw_text,
             processed_by,
             processed_at,
-            reviewed_at
+            reviewed_at,
+            cash_tendered,
+            change_due
         FROM receipts
         ORDER BY scan_date, processed_at, filename
         """)
@@ -986,6 +1010,9 @@ def query_flagged(conn: sqlite3.Connection, include_suppressed: bool = False) ->
             )
             if billed_to and not is_self_referential and not is_known_purchaser_name(billed_to):
                 quality_reasons.append(f"billed_to_other_party ({billed_to})")
+
+        if cash_mismatch(total, row.get("cash_tendered"), row.get("change_due")):
+            quality_reasons.append("cash_math_mismatch")
 
         reasons.extend(quality_reasons)
         reasons.extend(total_guard_reasons)

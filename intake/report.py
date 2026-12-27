@@ -803,6 +803,32 @@ def _build_monthly_chart(rows: list[dict]) -> dict:
     }
 
 
+def _tax_by_merchant(conn) -> list[dict]:
+    """Tax paid at each merchant and its share of the pre-tax price, per currency."""
+    sums: dict[tuple[str, str], list[float]] = {}
+    for row in conn.execute(
+        "SELECT merchant, currency, total, tax FROM receipts"
+        " WHERE tax IS NOT NULL AND total > 0 AND tax < total"
+    ):
+        key = (row["merchant"] or "unknown", str(row["currency"] or "USD").upper())
+        entry = sums.setdefault(key, [0, 0.0, 0.0])
+        entry[0] += 1
+        entry[1] += row["tax"]
+        entry[2] += row["total"] - row["tax"]
+    return [
+        {
+            "merchant": merchant,
+            "count": count,
+            "pretax_display": format_money(pretax, currency),
+            "tax_display": format_money(tax, currency),
+            "rate_display": f"{100 * tax / pretax:.2f}%",
+        }
+        for (merchant, currency), (count, tax, pretax) in sorted(
+            sums.items(), key=lambda item: (-item[1][1], item[0])
+        )
+    ]
+
+
 def _aggregate_categories(rows: list[dict]) -> list[dict]:
     categories: dict[str, dict] = {}
     for row in rows:
@@ -1494,6 +1520,7 @@ def generate_reports(
         filebrowser_base_url=filebrowser_base_url,
         filebrowser_receipt_root=filebrowser_receipt_root,
     )
+    data["tax_by_merchant"] = _tax_by_merchant(conn)
 
     md_env = Environment(loader=BaseLoader(), autoescape=False)
     html_env = Environment(loader=BaseLoader(), autoescape=True)

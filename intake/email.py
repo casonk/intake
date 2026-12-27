@@ -1918,6 +1918,9 @@ def _upsert_html_receipt(
         "items": receipt.items,
         "certifications": receipt.certifications,
         "staff": receipt.staff,
+        "tax": receipt.tax,
+        "cash_tendered": receipt.cash_tendered,
+        "change_due": receipt.change_due,
     }
 
     upsert_receipt(

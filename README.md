@@ -353,6 +353,17 @@ intake correct 20260409_1707.pdf --total 88.05 --note "card charge beats balance
 intake correct 20260406_0902.pdf --category dining/fast-food --merchant "mcdonald's"
 ```
 
+**Tax and cash payments.** Each receipt stores its sales tax and, for cash sales, the cash
+given and the change. A total that is missing, or that is one of those two figures, is replaced
+with cash given less change. Any other disagreement is left as read and flagged by
+`intake review` as `cash_math_mismatch`; fix it with `--total`, `--cash-tendered` or
+`--change-due`. The report's **Tax by Merchant** table shows the tax rate paid at each place.
+
+```bash
+intake amounts          # plan: what would be read from already stored receipts
+intake amounts --apply  # save it
+```
+
 **Inspect correction history** for a receipt:
 
 ```bash
