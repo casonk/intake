@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Web pages are wider on desktop: the portfolio content width is now 90rem (was 70rem).
 - Web pages use the portfolio's one content width (70rem), so pages line up with each other on desktop.
 
 ### Changed

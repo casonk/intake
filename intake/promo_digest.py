@@ -318,7 +318,7 @@ def render_html(digest: str) -> str:
         "style-src 'self' 'unsafe-inline'; script-src 'self'\">"
         f"<title>{escape(title)}</title>"
         '<link rel=stylesheet href="/_portfolio/theme.css">'
-        "<style>main{max-width:60rem;margin:0 auto;padding:1rem}li{margin:.5rem 0}"
+        "<style>main{max-width:90rem;margin:0 auto;padding:1rem}li{margin:.5rem 0}"
         "h2{margin-top:1.5rem}</style></head><body><main>"
         '<p><a href="/intake-report.html">← Intake</a> · <a href="/mail">Mail</a></p>'
     )
