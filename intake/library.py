@@ -18,6 +18,7 @@ import json
 import os
 import re
 import sqlite3
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -26,14 +27,14 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from intake import file_links, sandbox
+from intake import file_links, places, sandbox
 from intake.inbox_paths import UNFILED_DIRNAMES
 from intake.media import (
     IMAGE_RECEIPT_SUFFIXES,
     VIDEO_RECEIPT_SUFFIXES,
     is_supported_receipt,
 )
-from intake.ocr import extract_text, render_preview_png
+from intake.ocr import extract_text, read_gps, render_preview_png
 from intake.semantic import (
     BATCH,
     SemanticConfig,
@@ -82,7 +83,10 @@ CREATE TABLE IF NOT EXISTS files (
     text TEXT NOT NULL DEFAULT '',
     caption TEXT NOT NULL DEFAULT '',
     caption_model TEXT NOT NULL DEFAULT '',
-    error TEXT NOT NULL DEFAULT ''
+    error TEXT NOT NULL DEFAULT '',
+    gps TEXT,                               -- "lat,lon", "" for none, NULL until read
+    place TEXT NOT NULL DEFAULT '',
+    place_sig TEXT NOT NULL DEFAULT ''      -- which gazetteer named the place
 );
 """
 
@@ -107,6 +111,8 @@ class LibraryConfig:
     extractor: str = ""  # "sandbox" or "local"; empty leaves INTAKE_EXTRACTOR alone
     writable: tuple[Path, ...] = ()  # where the web Files page may change things
     protected: Path | None = None  # the intake folder, never changed from the page
+    filed: Path | None = None  # the intake folder, when its filed photos are indexed too
+    places_db: Path | None = None  # the gazetteer built by ``intake library places``
 
 
 @dataclass
@@ -158,12 +164,15 @@ def config_from(settings: dict, default_db: Path) -> LibraryConfig:
     db_path = Path(str(cfg.get("db_path") or default_db.parent / "library.db"))
     marks_path = db_path.parent / "library-folders.json"
     named = [str(Path(str(r)).expanduser()) for r in cfg.get("roots") or []]
+    receipt_dir = str(settings.get("receipt_dir") or "")
+    filed = Path(receipt_dir).expanduser() if receipt_dir and cfg.get("filed_media") else None
     marks = dict.fromkeys(named, "include") | load_marks(marks_path)
+    if filed:
+        marks.setdefault(str(filed), "include")
     browse = cfg.get("browse") or [str(Path.home()), "/mnt"]
     writable = cfg.get("writable")
     if writable is None:
         writable = [str(Path.home() / n) for n in ("Pictures", "Documents", "Downloads")]
-    receipt_dir = str(settings.get("receipt_dir") or "")
     return LibraryConfig(
         db_path=db_path,
         roots=tuple(
@@ -179,6 +188,8 @@ def config_from(settings: dict, default_db: Path) -> LibraryConfig:
         extractor=str(cfg.get("extractor") or ""),
         writable=tuple(Path(str(w)).expanduser() for w in writable),
         protected=Path(receipt_dir).expanduser() if receipt_dir else None,
+        filed=filed,
+        places_db=db_path.parent / "places.db",
         exclude=ALWAYS_EXCLUDED | {str(x).lower() for x in cfg.get("exclude") or []},
         caption_model=str(cfg.get("caption_model") or ""),
         ollama_url=url,
@@ -191,6 +202,14 @@ def connect(path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(path, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.executescript(_SCHEMA)
+    have = {row["name"] for row in conn.execute("PRAGMA table_info(files)")}
+    for column, kind in (
+        ("gps", "TEXT"),
+        ("place", "TEXT NOT NULL DEFAULT ''"),
+        ("place_sig", "TEXT NOT NULL DEFAULT ''"),
+    ):
+        if column not in have:
+            conn.execute(f"ALTER TABLE files ADD COLUMN {column} {kind}")
     return conn
 
 
@@ -210,6 +229,15 @@ def _already_filed(path: Path, receipt_root: Path | None) -> bool:
     return top in UNFILED_DIRNAMES or path.suffix.lower() in TEXT_SUFFIXES
 
 
+def _filed_media(path: Path, cfg: LibraryConfig) -> bool:
+    """A photo or video intake filed, to be searchable by what and where it shows."""
+    if cfg.filed is None or not path.is_relative_to(cfg.filed):
+        return False
+    top = path.relative_to(cfg.filed).parts[0]
+    pictured = IMAGE_RECEIPT_SUFFIXES | VIDEO_RECEIPT_SUFFIXES
+    return top not in {*UNFILED_DIRNAMES, "email"} and path.suffix.lower() in pictured
+
+
 def walk(cfg: LibraryConfig, root: Path, receipt_root: Path | None):
     """The indexable files under *root*; symlinks and hidden or excluded folders are skipped."""
     for folder, dirs, files in os.walk(root):
@@ -225,7 +253,7 @@ def walk(cfg: LibraryConfig, root: Path, receipt_root: Path | None):
             path = Path(folder) / name
             if name.startswith(".") or path.is_symlink() or not _supported(path):
                 continue
-            if not _already_filed(path, receipt_root):
+            if _filed_media(path, cfg) or not _already_filed(path, receipt_root):
                 yield path
 
 
@@ -335,6 +363,43 @@ def _wants_caption(path: Path, cfg: LibraryConfig, row) -> bool:
     return row is None or row["caption_model"] != cfg.caption_model
 
 
+def locate(conn: sqlite3.Connection, cfg: LibraryConfig, progress=None) -> int:
+    """Read each picture's position once and name it; returns how many names changed."""
+    names = places.Places(cfg.places_db) if cfg.places_db else None
+    named = 0
+    try:
+        rows = conn.execute("SELECT id, path, gps, place, place_sig FROM files").fetchall()
+        for count, row in enumerate(rows, 1):
+            path, gps = Path(row["path"]), row["gps"]
+            if path.suffix.lower() not in IMAGE_RECEIPT_SUFFIXES:
+                continue
+            if gps is None:
+                if not path.is_file():
+                    continue
+                try:
+                    found = read_gps(path)
+                except sandbox.SandboxUnavailable:
+                    break  # transient, or a sandbox from before this: try again next run
+                except Exception:  # noqa: BLE001 - no readable position in this picture
+                    found = None
+                gps = f"{found[0]},{found[1]}" if found else ""
+                conn.execute("UPDATE files SET gps = ? WHERE id = ?", (gps, row["id"]))
+            if names and names.signature and row["place_sig"] != names.signature:
+                place = names.describe(*map(float, gps.split(","))) if gps else ""
+                named += place != row["place"]
+                conn.execute(
+                    "UPDATE files SET place = ?, place_sig = ? WHERE id = ?",
+                    (place, names.signature, row["id"]),
+                )
+            conn.commit()
+            if progress:
+                progress(count)
+    finally:
+        if names:
+            names.close()
+    return named
+
+
 def scan(
     conn: sqlite3.Connection,
     cfg: LibraryConfig,
@@ -390,7 +455,8 @@ def scan(
                 " ON CONFLICT(path) DO UPDATE SET root=excluded.root, topic=excluded.topic, kind=excluded.kind,"
                 " date=excluded.date, size=excluded.size, mtime_ns=excluded.mtime_ns,"
                 " text=excluded.text, caption=excluded.caption,"
-                " caption_model=excluded.caption_model, error=excluded.error",
+                " caption_model=excluded.caption_model, error=excluded.error,"
+                " gps=NULL, place='', place_sig=''",
                 (
                     key,
                     str(root),
@@ -418,6 +484,7 @@ def scan(
         conn.executemany("DELETE FROM files WHERE id = ?", gone)
         conn.commit()
         result.removed += len(gone)
+    locate(conn, cfg)
     return result
 
 
@@ -432,6 +499,8 @@ def row_text(row) -> tuple[str, str]:
     header = (
         f"{row['kind'].title()}: {row['filename']}\nFolder: {row['topic']}\nDate: {row['date']}"
     )
+    if row["place"]:
+        header += f"\nPlace: {row['place']}"
     return header, "\n\n".join(p for p in (row["caption"], row["text"].strip()) if p)
 
 
@@ -486,32 +555,58 @@ def embed_library(
     return embedded, removed
 
 
+def _fold(text: str) -> str:
+    """Lower case without accents, so "kogen" finds "Kōgen"."""
+    decomposed = unicodedata.normalize("NFKD", text)
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
+
+
+def _placed(conn: sqlite3.Connection, query: str) -> list[int]:
+    """Files whose place name contains *query* as whole words, newest first."""
+    wanted = _fold(query).strip()
+    if len(wanted) < 3:
+        return []
+    pattern = re.compile(rf"(?<!\w){re.escape(wanted)}(?!\w)")
+    rows = conn.execute("SELECT id, place FROM files WHERE place != '' ORDER BY date DESC, id")
+    return [r["id"] for r in rows if pattern.search(_fold(r["place"]))]
+
+
 def search_library(
     conn: sqlite3.Connection, cfg: SemanticConfig, query: str, *, limit: int = 10
 ) -> list[LibraryHit]:
-    """Files whose meaning is closest to *query*, best first, one hit per file."""
+    """Files taken at a place named *query*, then those closest in meaning, one hit per file."""
     if not query.strip():
         return []
+    ranked: list[tuple[int, float]] = [(row_id, 1.0) for row_id in _placed(conn, query)]
     client = _client(cfg)
     try:
-        if not client.collection_exists(COLLECTION):
+        if client.collection_exists(COLLECTION):
+            points = client.query_points(
+                COLLECTION, query=embed([query], cfg)[0], limit=limit * 12
+            ).points
+            for point in points:
+                key = (point.payload or {}).get("key", "")
+                if key.isdigit():
+                    ranked.append((int(key), float(point.score)))
+        elif not ranked:
+            if not conn.execute("SELECT 1 FROM files LIMIT 1").fetchone():
+                raise SemanticError(
+                    "No files indexed yet: choose folders on the Files page, then index them"
+                )
             raise SemanticError("Nothing embedded yet: run 'intake library embed' first")
-        points = client.query_points(
-            COLLECTION, query=embed([query], cfg)[0], limit=limit * 12
-        ).points
     finally:
         client.close()
     hits: list[LibraryHit] = []
-    seen: set[str] = set()
-    for point in points:
-        key = (point.payload or {}).get("key", "")
-        if key in seen or not key.isdigit():
-            continue
-        seen.add(key)
-        row = conn.execute("SELECT * FROM files WHERE id = ?", (int(key),)).fetchone()
+    seen: set[object] = set()
+    for row_id, score in ranked:
+        row = conn.execute("SELECT * FROM files WHERE id = ?", (row_id,)).fetchone()
         if row is None:
             continue
-        hits.append(LibraryHit(int(key), float(point.score), row))
+        copy = (row["filename"], row["size"])  # the same picture filed in two folders
+        if copy in seen:
+            continue
+        seen.add(copy)
+        hits.append(LibraryHit(row_id, score, row))
         if len(hits) >= limit:
             break
     return hits
@@ -543,6 +638,7 @@ def show_file(
             ("Kind", "kind"),
             ("Folder", "topic"),
             ("Date", "date"),
+            ("Place", "place"),
             ("Description", "caption"),
             ("File", "path"),
         )

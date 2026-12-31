@@ -105,7 +105,7 @@ def test_the_sandbox_service_accepts_heic_for_every_endpoint():
     from intake.media import IMAGE_RECEIPT_SUFFIXES, SUPPORTED_RECEIPT_SUFFIXES
 
     assert ".heic" in SUPPORTED_RECEIPT_SUFFIXES and ".heic" in IMAGE_RECEIPT_SUFFIXES
-    assert set(ENDPOINTS.values()) == {"text", "png", "decode"}
+    assert set(ENDPOINTS.values()) == {"text", "png", "decode", "gps"}
 
 
 # ---- real HEIC files: these run wherever pillow-heif is installed (CI installs it from pyproject) -------------

@@ -3558,6 +3558,12 @@ def _cmd_library(args: argparse.Namespace, settings: dict) -> None:
             _install_library_timer_units(on_calendar=args.on_calendar)
             print(f"Nightly indexing scheduled: {args.on_calendar}")
             return
+        if args.library_command == "places":
+            from intake import places  # noqa: PLC0415
+
+            codes = [code.upper() for code in args.countries]
+            print(f"Places known: {places.build(cfg.places_db, codes)}")
+            return
         if args.library_command == "status":
             print(json.dumps(library_job.status(cfg)))
             return
@@ -5817,6 +5823,10 @@ def main() -> None:
     p_lib_embed = p_lib_sub.add_parser("embed", help="Embed scanned files for 'intake search'")
     p_lib_embed.add_argument("--limit", type=int, default=None, help="Max files this run")
     p_lib_sub.add_parser("summary", help="Counts by folder and kind")
+    p_lib_places = p_lib_sub.add_parser(
+        "places", help="Download GeoNames country files to name where photos were taken"
+    )
+    p_lib_places.add_argument("countries", nargs="+", help="Two-letter country codes")
     p_lib_browse = p_lib_sub.add_parser("browse", help="List one folder as JSON")
     p_lib_browse.add_argument("--offset", type=int, default=0)
     p_lib_browse.add_argument("path", nargs="?", default="")

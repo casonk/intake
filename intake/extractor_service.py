@@ -11,6 +11,7 @@ crash a child but not the service.
     POST /extract?suffix=.pdf         200 {"text": "..."}
     POST /preview?suffix=.png&resolution=150    200 image/png bytes
     POST /decode?suffix=.jpg          200 {"decodes": true|false}   (any parser failure is "false")
+    POST /gps?suffix=.jpg             200 {"gps": [lat, lon]|null}
 
 Refusals are JSON ``{"error": ...}``: 400 unsupported type or bad query, 411 no Content-Length, 413 too large,
 422 the parser failed or timed out, 503 busy. The error text never contains document content.
@@ -40,7 +41,7 @@ DEFAULT_CONCURRENCY = 2
 BUSY_WAIT_SECONDS = 5
 MAX_RESOLUTION = 300
 
-ENDPOINTS = {"/extract": "text", "/preview": "png", "/decode": "decode"}
+ENDPOINTS = {"/extract": "text", "/preview": "png", "/decode": "decode", "/gps": "gps"}
 WORKER_MODULE = "intake.extractor_worker"
 
 
@@ -129,7 +130,9 @@ def make_handler(extractor: Extractor) -> type[BaseHTTPRequestHandler]:
                 return self._send(404, _error("not found"))
             query = urllib.parse.parse_qs(url.query)
             suffix = (query.get("suffix", [""])[0]).lower()
-            allowed = IMAGE_RECEIPT_SUFFIXES if kind == "decode" else SUPPORTED_RECEIPT_SUFFIXES
+            allowed = (
+                IMAGE_RECEIPT_SUFFIXES if kind in ("decode", "gps") else SUPPORTED_RECEIPT_SUFFIXES
+            )
             if suffix not in allowed:
                 return self._send(400, _error("unsupported file type"))
             try:

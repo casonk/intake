@@ -6,6 +6,7 @@
 
 ## Public Repositories
 
+- [GeoNames](https://download.geonames.org/export/dump/) country files (CC BY 4.0) name where photos were taken.
 - No fixed external code repository is the main upstream; this repo processes local receipt PDFs and publishes local/private reports.
 
 ## Public Datasets and APIs

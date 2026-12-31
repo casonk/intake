@@ -145,6 +145,12 @@ def preview_png(path: Path, resolution: int = 150) -> bytes:
     return _post("preview", path, resolution=int(resolution))
 
 
+def gps(path: Path) -> tuple[float, float] | None:
+    """A picture's position, read in the sandbox."""
+    found = json.loads(_post("gps", path).decode("utf-8"))["gps"]
+    return (float(found[0]), float(found[1])) if found else None
+
+
 def image_decodes(path: Path) -> bool:
     """Whether Pillow can fully decode the image, asked of the sandbox."""
     return bool(json.loads(_post("decode", path).decode("utf-8"))["decodes"])

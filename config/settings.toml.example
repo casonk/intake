@@ -363,6 +363,8 @@ reports_dir = "reports"
 # [library]
 # # Photos and documents intake did not file: intake library scan, then intake library embed.
 # # Only these folders are walked, and their files are only read. Key/password folders are always skipped.
+# filed_media = true                  # also index photos and videos intake has filed (read-only)
+# # Name where photos were taken: intake library places <country codes> (offline lookup afterwards)
 # roots = ["/path/to/photos"]         # optional: folders can also be chosen on the web Files page
 # browse = ["/home/you", "/mnt"]      # what the Files page may show (this is the default)
 # extractor = "sandbox"               # parse PDFs and pictures in the extractor sandbox
