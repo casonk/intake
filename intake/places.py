@@ -7,6 +7,7 @@ requests are for whole country files.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import math
 import re
@@ -102,17 +103,21 @@ def _km(lat: float, lon: float, other_lat: float, other_lon: float) -> float:
 
 
 class Places:
-    """Look names up in the file :func:`build` made; empty when there is none."""
+    """Look names up in the file :func:`build` made and among your own places; empty without either."""
 
-    def __init__(self, db_path: Path) -> None:
+    def __init__(self, db_path: Path, named: tuple[tuple[str, float, float, float], ...] = ()):
         self.conn = sqlite3.connect(db_path, timeout=30) if db_path.exists() else None
         # Changes whenever the gazetteer is rebuilt, so stored names are worked out again.
         self.signature = str(db_path.stat().st_mtime_ns) if self.conn else ""
+        self.named = named  # (name, latitude, longitude, radius in km)
+        if named:
+            self.signature += ":" + hashlib.sha256(repr(named).encode()).hexdigest()[:12]
 
     def describe(self, lat: float, lon: float) -> str:
         """Nearby names, the nearest town and the region, for example for a search index."""
+        mine = [n for n, a, b, km in self.named if _km(lat, lon, a, b) <= km]
         if self.conn is None:
-            return ""
+            return ", ".join(mine)
         d_lat = TOWN_KM / 111.2
         d_lon = d_lat / max(math.cos(math.radians(lat)), 0.01)
         found = sorted(
@@ -125,7 +130,7 @@ class Places:
         )
         near = [name for km, name, cls, _, _ in found if km <= NEAR_KM and cls != "P"]
         town = next(((n, a, c) for km, n, cls, a, c in found if cls == "P" and km <= TOWN_KM), None)
-        names = near[:NEAR_NAMES] + [part for part in town or () if part]
+        names = mine + near[:NEAR_NAMES] + [part for part in town or () if part]
         return ", ".join(dict.fromkeys(names))
 
     def close(self) -> None:
