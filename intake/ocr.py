@@ -69,6 +69,15 @@ def extract_text_local(receipt_path: Path) -> str:
     raise ValueError(f"unsupported receipt media type: {receipt_path}")
 
 
+def read_gps(path: Path) -> tuple[float, float] | None:
+    """Where a picture was taken, read in the sandbox when that is where pictures are parsed."""
+    if sandbox.enabled():
+        return sandbox.gps(Path(path))
+    from intake import places  # noqa: PLC0415
+
+    return places.read_gps(Path(path))
+
+
 def render_preview_png(receipt_path: Path, *, resolution: int = 150) -> bytes:
     """Return a PNG preview of a supported receipt file as bytes.
 

@@ -135,7 +135,9 @@ def search_all(
                         row["filename"],
                         f"{row['kind']} in {row['topic']}",
                         False,
-                        snippet(row["caption"] or row["text"]),
+                        snippet(
+                            ". ".join(filter(None, (row["place"], row["caption"] or row["text"])))
+                        ),
                         str(hit.row_id),
                         library.url_of(row, library_cfg, base_url=receipt_base_url),
                         row["path"],

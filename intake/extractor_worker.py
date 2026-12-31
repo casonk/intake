@@ -1,6 +1,6 @@
 """One parse of one untrusted file, in its own short-lived process.
 
-    python -m intake.extractor_worker text|png|decode PATH [RESOLUTION]
+    python -m intake.extractor_worker text|png|decode|gps PATH [RESOLUTION]
 
 Run by :mod:`intake.extractor_service` so that a parser that hangs, crashes or eats memory takes down this child and
 not the service. CPU time and output size are capped here; memory is capped by the container's limit.
@@ -55,13 +55,17 @@ def run(kind: str, path: Path, resolution: int = 150) -> bytes:
         return ocr.render_preview_png_local(path, resolution=resolution)
     if kind == "decode":
         return json.dumps({"decodes": _decodes(path)}).encode("utf-8")
+    if kind == "gps":
+        from intake import places
+
+        return json.dumps({"gps": places.read_gps(path)}).encode("utf-8")
     raise ValueError(f"unknown kind {kind!r}")
 
 
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
-    if len(args) not in (2, 3) or args[0] not in ("text", "png", "decode"):
-        print("usage: extractor_worker text|png|decode PATH [RESOLUTION]", file=sys.stderr)
+    if len(args) not in (2, 3) or args[0] not in ("text", "png", "decode", "gps"):
+        print("usage: extractor_worker text|png|decode|gps PATH [RESOLUTION]", file=sys.stderr)
         return EXIT_USAGE
     _limit()
     try:
