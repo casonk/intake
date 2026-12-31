@@ -113,6 +113,7 @@ class LibraryConfig:
     protected: Path | None = None  # the intake folder, never changed from the page
     filed: Path | None = None  # the intake folder, when its filed photos are indexed too
     places_db: Path | None = None  # the gazetteer built by ``intake library places``
+    named_places: tuple[tuple[str, float, float, float], ...] = ()  # [library.my_places]
 
 
 @dataclass
@@ -149,6 +150,21 @@ def state_of(marks: dict[str, str], folder: Path) -> str:
         if mark in ("include", "exclude"):
             return mark
     return ""
+
+
+def _named_places(value: object) -> tuple[tuple[str, float, float, float], ...]:
+    """``[library.my_places]``: ``"Name" = [latitude, longitude, radius_km]``."""
+    if value is None:
+        return ()
+    try:
+        found = tuple(
+            (str(name), float(lat), float(lon), float(km)) for name, (lat, lon, km) in value.items()
+        )
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise SemanticError(
+            '[library.my_places] entries are "Name" = [latitude, longitude, radius_km]'
+        ) from exc
+    return found
 
 
 def config_from(settings: dict, default_db: Path) -> LibraryConfig:
@@ -190,6 +206,7 @@ def config_from(settings: dict, default_db: Path) -> LibraryConfig:
         protected=Path(receipt_dir).expanduser() if receipt_dir else None,
         filed=filed,
         places_db=db_path.parent / "places.db",
+        named_places=_named_places(cfg.get("my_places")),
         exclude=ALWAYS_EXCLUDED | {str(x).lower() for x in cfg.get("exclude") or []},
         caption_model=str(cfg.get("caption_model") or ""),
         ollama_url=url,
@@ -365,7 +382,7 @@ def _wants_caption(path: Path, cfg: LibraryConfig, row) -> bool:
 
 def locate(conn: sqlite3.Connection, cfg: LibraryConfig, progress=None) -> int:
     """Read each picture's position once and name it; returns how many names changed."""
-    names = places.Places(cfg.places_db) if cfg.places_db else None
+    names = places.Places(cfg.places_db, cfg.named_places) if cfg.places_db else None
     named = 0
     try:
         rows = conn.execute("SELECT id, path, gps, place, place_sig FROM files").fetchall()

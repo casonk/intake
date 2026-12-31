@@ -1,6 +1,6 @@
 ## Unreleased
 
-- Search finds photos by where they were taken: `intake library places <countries>` downloads GeoNames files, and each indexed picture's GPS position is named offline (read in the extractor sandbox; rebuild its image). `[library] filed_media = true` also indexes photos and videos intake has filed. A search for a place name lists its photos first, and an empty library says to choose folders.
+- Search finds photos by where they were taken: `intake library places <countries>` downloads GeoNames files, and each indexed picture's GPS position is named offline (read in the extractor sandbox; rebuild its image). `[library.my_places]` adds your own names for spots the download lacks. `[library] filed_media = true` also indexes photos and videos intake has filed. A search for a place name lists its photos first, and an empty library says to choose folders.
 - Web pages are wider on desktop: the portfolio content width is now 90rem (was 70rem).
 - Web pages use the portfolio's one content width (70rem), so pages line up with each other on desktop.
 

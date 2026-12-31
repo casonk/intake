@@ -6,10 +6,11 @@ import io
 import zipfile
 from pathlib import Path
 
+import pytest
 from PIL import Image
 
 from intake import library, places
-from intake.semantic import SemanticConfig
+from intake.semantic import SemanticConfig, SemanticError
 
 
 def _line(name, plain, lat, lon, cls, code) -> str:
@@ -107,3 +108,17 @@ def test_the_sandbox_answers_with_a_position(tmp_path: Path) -> None:
     _photo(tmp_path / "a.jpg", 10.0, 20.0)
     assert ENDPOINTS["/gps"] == "gps"
     assert extractor_worker.run("gps", tmp_path / "a.jpg") == b'{"gps": [10.0, 20.0]}'
+
+
+def test_your_own_places_come_first_and_change_the_signature(tmp_path: Path) -> None:
+    places.build(tmp_path / "places.db", ["ZZ"], fetch=_fetch)
+    plain = places.Places(tmp_path / "places.db")
+    cfg = library.config_from(
+        {"library": {"my_places": {"Cabin": [10.0, 20.0, 1.0]}}}, tmp_path / "intake.db"
+    )
+    mine = places.Places(tmp_path / "places.db", cfg.named_places)
+    assert mine.describe(10.0, 20.0).startswith("Cabin, Okami Kogen")
+    assert places.Places(tmp_path / "none.db", cfg.named_places).describe(10.0, 20.0) == "Cabin"
+    assert mine.signature != plain.signature
+    with pytest.raises(SemanticError):
+        library.config_from({"library": {"my_places": {"Cabin": [1]}}}, tmp_path / "intake.db")
